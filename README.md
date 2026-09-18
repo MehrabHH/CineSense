@@ -9,16 +9,17 @@ behaviour, then traces each recommendation back to the specific titles that prod
 
 ## Status
 
-Built in phases. Currently at the end of **Phase 0 — foundation**.
+Built in phases. Currently at the end of **Phase 1 — search and title pages**.
 
 | Phase | Scope | State |
 | ----- | ----- | ----- |
 | 0 | Project setup, env validation, schema, TMDB client and cache, design tokens | Done |
-| 1 | Title search and detail views | Next |
-| 2 | Watched list, watchlist, ratings | Planned |
+| 1 | Title search and detail views | Done |
+| 2 | Watched list, watchlist, ratings | Next |
 | 3 | Taste profile engine and the Your Taste page | Planned |
 | 4 | Candidate retrieval, scoring, explanations | Planned |
 | 5 | Dashboard, responsive pass, motion and polish | Planned |
+| 6 | Cinema Diary / Cinema Logs import UI and TMDB matching | Planned |
 
 ## Stack
 
@@ -66,6 +67,7 @@ src/
   components/     presentational and interactive UI
   lib/
     tmdb/         TMDB client, mappers, image URLs, dev fixtures
+    import/       export parsing, field mapping, normalisation, duplicate detection
     db/           Prisma client and queries
     recommend/    profile building, candidate retrieval, scoring, explanations
     types/        shared domain types
@@ -79,9 +81,11 @@ Some decisions worth explaining:
 recommender scores several hundred candidates per run, and doing that against the API directly
 would mean hundreds of requests per page load and immediate rate limiting.
 
-**One table for every user–title relationship.** `UserTitle` holds a status (`WATCHED`,
-`WATCHLIST`, `DISMISSED`) rather than splitting across separate tables. Titles move between these
-states constantly, and duplicated rows across tables drift out of sync.
+**One table for every user–title relationship.** `UserTitle` holds a lifecycle status
+(`WATCHED`, `WATCHING`, `PAUSED`, `DROPPED`, `WATCHLIST`, `DISMISSED`) rather than splitting
+across separate tables. Titles move between these states constantly, and duplicated rows across
+tables drift out of sync. Flags that are not lifecycle states — favourite, rewatch, priority — are
+separate columns, so "rated", "reviewed" and "favourite" can coexist with any status.
 
 **Recommendation logic is pure.** `lib/recommend/` contains functions over typed inputs with no
 database or network access, which keeps it testable and means a different scoring strategy —
@@ -91,8 +95,36 @@ embeddings, collaborative filtering — can be added as another scorer rather th
 titles that actually contributed to a score, so the app cannot claim a connection that the maths
 did not produce.
 
+**Imports never write straight into history.** Rows land in `ImportedEntry` with their original
+text preserved, are matched against TMDB, and only become `UserTitle` records once the match is
+unambiguous or confirmed. A recommendation is also kept apart from a watch: `Recommendation` records
+what the app suggested, so suggestion history can never be read back as viewing history.
+
 **`server-only` guards the secrets.** `src/env.ts` and the TMDB client both import it, making it a
 build error to reach an API key from a Client Component.
+
+## Importing existing history
+
+CineSense can adopt a Notion-style export (a Cinema Diary, or the `Cinema Logs …csv` this project
+was built against) rather than starting from an empty list.
+
+Column names are resolved through an alias table in `src/lib/import/fieldMap.ts`, so a renamed or
+reordered export still maps correctly without restructuring the file. Per-aspect rating columns —
+acting, dialogue, pacing, ending, rewatchability and so on — are recognised as score dimensions and
+kept, because they say far more about taste than one overall number does.
+
+To see what an export would produce without touching anything:
+
+```bash
+npm run import:preview -- "path/to/export.csv"
+```
+
+It reports the column mapping, how each row would be classified, how much rating signal exists,
+which rows are ambiguous, and which look like duplicates. It writes nothing.
+
+Notion's CSV export contains only database properties, not page bodies — so written reviews live in
+the "Markdown & CSV" zip export rather than the CSV. The `ImportSource.NOTION_ZIP` case exists for
+that.
 
 ## Scripts
 
@@ -104,3 +136,4 @@ build error to reach an API key from a Client Component.
 | `npm run lint` | ESLint |
 | `npm run db:migrate` | Apply a Prisma migration |
 | `npm run db:studio` | Prisma Studio |
+| `npm run import:preview -- <file.csv>` | Dry-run an export and print what would be imported. Reads only. |

@@ -8,6 +8,7 @@ import type {
   TitleSummary,
 } from "@/lib/types/domain";
 
+import { TmdbError } from "./errors";
 import { fixtureDetail, fixtureSearch, fixtureTrending } from "./fixtures";
 import {
   mapMovieDetail,
@@ -23,22 +24,11 @@ import type {
   TmdbTvShow,
 } from "./types";
 
+export { TmdbError };
+
 const TMDB_BASE_URL = "https://api.themoviedb.org/3";
 const REQUEST_TIMEOUT_MS = 8_000;
 const GENRE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-
-/** Thrown for any non-2xx TMDB response or transport failure, so callers can degrade gracefully. */
-export class TmdbError extends Error {
-  readonly status: number;
-  readonly path: string;
-
-  constructor(message: string, options: { status: number; path: string; cause?: unknown }) {
-    super(message, { cause: options.cause });
-    this.name = "TmdbError";
-    this.status = options.status;
-    this.path = options.path;
-  }
-}
 
 interface FetchOptions {
   params?: Record<string, string | number | boolean | undefined>;

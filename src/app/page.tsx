@@ -1,11 +1,13 @@
+import Link from "next/link";
+
 import { env } from "@/env";
 import { checkDatabase } from "@/lib/db/health";
 import { FIXTURE_TITLES } from "@/lib/tmdb/fixtures";
 import { cn } from "@/lib/utils/cn";
 
 /**
- * Phase 0 setup screen. It proves the whole foundation is wired — env validation, the Prisma
- * client, the TMDB layer and the design tokens — and is replaced by the real dashboard later.
+ * Home screen. For now it is a setup report plus an entry point into search; the personalised
+ * dashboard replaces it once there is watch history to show.
  *
  * Forced dynamic because it touches the database: a prerender at build time would try to
  * connect with whatever DATABASE_URL happened to exist on the build machine.
@@ -99,12 +101,19 @@ export default async function SetupPage() {
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col justify-center px-6 py-16">
       <header>
-        <p className="text-xs font-medium uppercase tracking-[0.2em] text-accent">Phase 0</p>
-        <h1 className="mt-3 text-4xl font-semibold sm:text-5xl">CineSense</h1>
+        <h1 className="text-4xl font-semibold sm:text-5xl">
+          Work out what you actually like.
+        </h1>
         <p className="mt-4 max-w-prose text-fg-secondary">
-          Foundation is in place. This screen reports what still needs configuring before the
-          search and recommendation features come online.
+          Add the films and series you have watched. CineSense builds a taste profile from them
+          and recommends titles that match it — explaining every suggestion it makes.
         </p>
+        <Link
+          href="/search"
+          className="mt-7 inline-flex rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-canvas transition-colors hover:bg-accent-strong"
+        >
+          Start with a search
+        </Link>
       </header>
 
       <section
@@ -112,7 +121,7 @@ export default async function SetupPage() {
         className="mt-10 overflow-hidden rounded-card border border-border bg-surface"
       >
         <ul>
-          <Check state="ok" label="Application shell" detail="Next.js, TypeScript and the dark design tokens are rendering." />
+          <Check state="ok" label="Search and title pages" detail="Browse TMDB, open any title and see its cast, genres and keywords." />
           <Check state="ok" label="Environment validation" detail="All required variables parsed and type-checked at boot." />
           <Check
             state={databaseCheck.state}
@@ -125,7 +134,8 @@ export default async function SetupPage() {
       </section>
 
       <footer className="mt-8 text-sm text-fg-muted">
-        Next up: title search, then the watched list, then the taste profile.
+        Search and title pages work now. The watched list, taste profile and recommendations come
+        next, and need the database configured.
       </footer>
     </main>
   );

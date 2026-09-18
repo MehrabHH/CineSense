@@ -7,6 +7,9 @@
 //  - `UserTitle` is a single table for every relationship a user has with a title. Watched,
 //    watchlist and dismissed are states of one row rather than three tables, because a title
 //    moves between them and duplicated rows across tables drift out of sync.
+//  - Imports never write directly into `UserTitle`. Rows land in `ImportedEntry` first, keeping
+//    their original text, so an unmatched or ambiguous title can be reviewed rather than
+//    silently dropped or guessed at.
 
 generator client {
   provider = "prisma-client"
@@ -22,9 +25,30 @@ enum MediaType {
   TV
 }
 
-/// Which list a title currently sits in for a given user. Mutually exclusive by design.
+/// Where a user-title relationship originally came from. Kept so that imported history can be
+/// told apart from titles added by hand, and so a bad import can be rolled back by source.
+enum TitleSource {
+  MANUAL
+  /// The `Cinema Logs …csv` Notion export held locally.
+  CINEMA_LOGS
+  /// A Cinema Diary export uploaded through the app.
+  NOTION_DIARY
+  /// Added by acting on a recommendation the app produced.
+  RECOMMENDATION
+}
+
+/// A user's lifecycle state for a title. Mutually exclusive.
+///
+/// Deliberately does *not* include "recommended": a recommendation is something the app
+/// produced, not something the user has done, and lives in `Recommendation`. Conflating the two
+/// would let recommendation history contaminate the taste profile.
 enum UserTitleStatus {
   WATCHED
+  /// Currently watching — the Cinema Logs "Ongoing" state.
+  WATCHING
+  PAUSED
+  /// Started and abandoned. A weak negative signal, not a neutral one.
+  DROPPED
   WATCHLIST
   /// "Not interested" — suppresses the title from future recommendations.
   DISMISSED
@@ -41,9 +65,12 @@ model User {
   email     String?  @unique
   createdAt DateTime @default(now())
 
-  titles       UserTitle[]
-  tasteProfile TasteProfile?
-  recRuns      RecommendationRun[]
+  titles          UserTitle[]
+  tasteProfile    TasteProfile?
+  recRuns         RecommendationRun[]
+  recommendations Recommendation[]
+  importRuns      ImportRun[]
+  importedEntries ImportedEntry[]
 
   @@map("users")
 }
@@ -77,14 +104,21 @@ model Title {
   seasonCount  Int?
   episodeCount Int?
 
+  /// IMDb id when known. Imported rows sometimes carry an IMDb link, which is the only
+  /// completely unambiguous way to match a title.
+  imdbId String?
+
   fetchedAt       DateTime  @default(now())
   detailFetchedAt DateTime?
 
-  userTitles UserTitle[]
+  userTitles      UserTitle[]
+  recommendations Recommendation[]
+  importedEntries ImportedEntry[]
 
   @@unique([tmdbId, mediaType])
   @@index([popularity(sort: Desc)])
   @@index([mediaType])
+  @@index([imdbId])
   @@map("titles")
 }
 
@@ -95,9 +129,32 @@ model UserTitle {
 
   status UserTitleStatus
 
-  /// 1-10 scale. Null means watched but unrated.
-  rating   Int?
+  /// Normalised to a 1-10 scale. Null means the title is watched but unrated.
+  rating   Float?
   feedback Feedback?
+
+  /// Free text the user wrote about the title. Presence is what makes a title "reviewed".
+  review String?
+  notes  String?
+
+  /// 1-5, from the Cinema Logs star markers. Null means not marked as a favourite.
+  favoriteRank Int?
+  /// The Cinema Logs "Watch of the Year" flag.
+  isWatchOfYear Boolean @default(false)
+  isRewatch     Boolean @default(false)
+  /// Ranked above the rest of the watchlist — the Cinema Logs "++" marker.
+  isPriority Boolean @default(false)
+
+  /// The ten Cinema Logs rating dimensions (acting, dialogue, pacing, ending, …) as
+  /// { dimension: score }. Far more expressive about *why* a title landed well than a single
+  /// number, and the taste engine reads it directly.
+  detailScores Json?
+
+  /// The user's own genre vocabulary ("Psychological", "Epic", "Coming-of-Age"), which is more
+  /// specific than TMDB's fixed genre list and is kept alongside rather than mapped onto it.
+  personalGenres String[]
+
+  source TitleSource @default(MANUAL)
 
   watchedAt DateTime?
   createdAt DateTime  @default(now())
@@ -106,8 +163,11 @@ model UserTitle {
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
   title Title @relation(fields: [titleId], references: [id], onDelete: Cascade)
 
+  importedEntry ImportedEntry?
+
   @@unique([userId, titleId])
   @@index([userId, status])
+  @@index([userId, source])
   @@map("user_titles")
 }
 
@@ -120,7 +180,7 @@ model TasteProfile {
   userId String @id
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  profile        Json
+  profile Json
   /// 0-1. How much the profile should be trusted given sample size and rating coverage.
   confidence     Float    @default(0)
   inputSignature String
@@ -141,8 +201,151 @@ model RecommendationRun {
   items     Json
   createdAt DateTime @default(now())
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  recommendations Recommendation[]
 
   @@index([userId, signature])
   @@map("recommendation_runs")
+}
+
+/// A single recommendation the app has surfaced, kept after the fact.
+///
+/// Separate from `UserTitle` on purpose: "the app suggested this" and "the user watched this"
+/// are different facts. Keeping them apart is what stops recommendation history from being
+/// read back as viewing history, and lets the app avoid re-suggesting something repeatedly.
+model Recommendation {
+  id      String  @id @default(cuid())
+  userId  String
+  titleId String
+  runId   String?
+
+  /// Score and the facets that produced it, so an explanation can be re-rendered later.
+  score   Float
+  reasons Json
+
+  surfacedAt  DateTime  @default(now())
+  /// Set when the user acted on it, so repeat suggestions can be suppressed.
+  respondedAt DateTime?
+  feedback    Feedback?
+
+  user  User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title Title              @relation(fields: [titleId], references: [id], onDelete: Cascade)
+  run   RecommendationRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
+
+  @@index([userId, surfacedAt(sort: Desc)])
+  @@index([userId, titleId])
+  @@map("recommendations")
+}
+
+// ---------------------------------------------------------------------------
+// Imports
+// ---------------------------------------------------------------------------
+
+enum ImportSource {
+  /// The local `Cinema Logs …csv` Notion export.
+  CINEMA_LOGS
+  /// A Notion CSV export uploaded through the app.
+  NOTION_CSV
+  /// A Notion "Markdown & CSV" zip, which also carries the page bodies (reviews).
+  NOTION_ZIP
+}
+
+enum ImportStatus {
+  PARSING
+  /// Parsed and matched as far as possible; some entries may await review.
+  AWAITING_REVIEW
+  COMPLETED
+  FAILED
+}
+
+/// How confident the app is that an imported row corresponds to a particular TMDB title.
+enum MatchState {
+  /// Not yet attempted.
+  PENDING
+  /// Matched unambiguously — an IMDb id, or an exact title-year-type agreement.
+  AUTO_MATCHED
+  /// Plausible candidates exist but none is conclusive. Needs the user to pick.
+  NEEDS_REVIEW
+  /// No plausible TMDB candidate at all.
+  UNMATCHED
+  CONFIRMED
+  /// The user rejected every candidate.
+  REJECTED
+  /// Not a film or series (a book, a manga), so deliberately not matched.
+  SKIPPED
+  /// The user already has this title; the import did not create a second one.
+  DUPLICATE
+}
+
+model ImportRun {
+  id     String @id @default(cuid())
+  userId String
+
+  source   ImportSource
+  fileName String
+  /// SHA-256 of the uploaded bytes, so re-uploading the same export is detected instead of
+  /// duplicating an entire history.
+  fileHash String
+
+  totalRows    Int @default(0)
+  screenRows   Int @default(0)
+  skippedRows  Int @default(0)
+  autoMatched  Int @default(0)
+  needsReview  Int @default(0)
+  unmatched    Int @default(0)
+  duplicates   Int @default(0)
+  importedRows Int @default(0)
+
+  status ImportStatus @default(PARSING)
+  error  String?
+
+  startedAt   DateTime  @default(now())
+  completedAt DateTime?
+
+  user    User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  entries ImportedEntry[]
+
+  @@index([userId, startedAt(sort: Desc)])
+  @@index([userId, fileHash])
+  @@map("import_runs")
+}
+
+/// One row of an import, kept permanently.
+///
+/// `raw` preserves the original record verbatim so that a mis-parse can be corrected later
+/// without needing the source file again, and so nothing the user wrote is ever lost to a
+/// normalisation bug.
+model ImportedEntry {
+  id          String @id @default(cuid())
+  importRunId String
+  userId      String
+  rowIndex    Int
+
+  rawTitle         String
+  rawOriginalTitle String?
+  rawYear          String?
+  rawType          String?
+  rawStatus        String?
+
+  /// The complete original row, as exported.
+  raw Json
+  /// The app's interpretation of that row, before TMDB matching.
+  normalized Json
+
+  matchState      MatchState @default(PENDING)
+  matchConfidence Float?
+  /// TMDB candidates with their scores, for the review UI.
+  candidates Json?
+
+  titleId     String?
+  userTitleId String? @unique
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  importRun ImportRun  @relation(fields: [importRunId], references: [id], onDelete: Cascade)
+  title     Title?     @relation(fields: [titleId], references: [id], onDelete: SetNull)
+  userTitle UserTitle? @relation(fields: [userTitleId], references: [id], onDelete: SetNull)
+
+  @@unique([importRunId, rowIndex])
+  @@index([userId, matchState])
+  @@map("imported_entries")
 }

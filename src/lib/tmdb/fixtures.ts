@@ -1,3 +1,4 @@
+import { TmdbError } from "./errors";
 import type {
   CreditPerson,
   MediaType,
@@ -508,8 +509,11 @@ export function fixtureDetail(tmdbId: number, mediaType: MediaType): TitleDetail
   );
 
   if (!match) {
-    throw new Error(
+    // Mirror TMDB's own 404 so callers treat a missing fixture as "no such title" rather than as
+    // an unexpected failure, and the page renders its not-found state instead of an error page.
+    throw new TmdbError(
       `No fixture for ${mediaType} ${tmdbId}. Set TMDB_ACCESS_TOKEN and USE_TMDB_FIXTURES="false" for live data.`,
+      { status: 404, path: `/fixtures/${mediaType}/${tmdbId}` },
     );
   }
 

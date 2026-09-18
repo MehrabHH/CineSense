@@ -1,4 +1,11 @@
-@import "tailwindcss";
+/*
+ * `source(none)` turns off Tailwind's automatic file discovery, and the sources are then
+ * declared explicitly. Automatic discovery walks the entire project, which here means the
+ * vendored agent-skill markdown under .claude/skills — scanning those crashed the dev server
+ * when one of the files was locked by another process, and they contain no class names anyway.
+ */
+@import "tailwindcss" source(none);
+@source "../**/*.{ts,tsx}";
 
 /*
  * Design tokens.

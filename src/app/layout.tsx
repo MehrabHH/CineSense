@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 
+import { SiteHeader } from "@/components/layout/SiteHeader";
+
 import "./globals.css";
 
 const inter = Inter({
@@ -21,7 +23,10 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={inter.variable}>
-      <body>{children}</body>
+      <body className="min-h-dvh">
+        <SiteHeader />
+        {children}
+      </body>
     </html>
   );
 }
