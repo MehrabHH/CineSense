@@ -2,6 +2,7 @@ import "server-only";
 
 import { Prisma } from "@/generated/prisma/client";
 import type { MediaType, UserTitleStatus } from "@/generated/prisma/enums";
+import type { LibraryTasteRow } from "@/lib/taste/adapters";
 import { parseDetailScores, type DetailScores } from "@/lib/taste/dimensions";
 import type { TitleSummary } from "@/lib/types/domain";
 
@@ -28,7 +29,10 @@ export interface LibraryEntry {
   personalGenres: string[];
   watchedAt: Date | null;
   createdAt: Date;
+  /** The TMDB-matched title, or a stand-in built from what the source recorded. */
   title: TitleSummary;
+  /** False when `title` is a stand-in, so the UI can mark the entry as awaiting a match. */
+  isMatched: boolean;
 }
 
 const TITLE_SELECT = {
@@ -77,6 +81,9 @@ function toSummary(title: TitleRow): TitleSummary {
 
 interface UserTitleRow {
   id: string;
+  sourceName: string | null;
+  sourceYear: number | null;
+  sourceMediaType: MediaType | null;
   status: UserTitleStatus;
   rating: number | null;
   review: string | null;
@@ -87,7 +94,31 @@ interface UserTitleRow {
   personalGenres: string[];
   watchedAt: Date | null;
   createdAt: Date;
-  title: TitleRow;
+  title: TitleRow | null;
+}
+
+/**
+ * A summary for an entry with no TMDB match, built from what the source recorded.
+ *
+ * Without this an unmatched entry could not be listed at all, and the 175 anime titles the export
+ * leaves ambiguous would be invisible until matching ran.
+ */
+function standInSummary(row: UserTitleRow): TitleSummary {
+  return {
+    // Negative so it can never collide with a real TMDB id, and so a stray link is obviously wrong
+    // rather than pointing at an unrelated title.
+    tmdbId: -1,
+    mediaType: row.sourceMediaType ?? "MOVIE",
+    name: row.sourceName ?? "Untitled",
+    year: row.sourceYear,
+    overview: null,
+    posterPath: null,
+    backdropPath: null,
+    voteAverage: null,
+    voteCount: null,
+    popularity: null,
+    genres: [],
+  };
 }
 
 function toEntry(row: UserTitleRow): LibraryEntry {
@@ -103,7 +134,8 @@ function toEntry(row: UserTitleRow): LibraryEntry {
     personalGenres: row.personalGenres,
     watchedAt: row.watchedAt,
     createdAt: row.createdAt,
-    title: toSummary(row.title),
+    title: row.title ? toSummary(row.title) : standInSummary(row),
+    isMatched: row.title !== null,
   };
 }
 
@@ -125,6 +157,9 @@ export async function listByStatus(
       isWatchOfYear: true,
       detailScores: true,
       personalGenres: true,
+      sourceName: true,
+      sourceYear: true,
+      sourceMediaType: true,
       watchedAt: true,
       createdAt: true,
       title: { select: TITLE_SELECT },
@@ -152,6 +187,9 @@ export async function getEntryForTitle(
       isWatchOfYear: true,
       detailScores: true,
       personalGenres: true,
+      sourceName: true,
+      sourceYear: true,
+      sourceMediaType: true,
       watchedAt: true,
       createdAt: true,
       title: { select: TITLE_SELECT },
@@ -192,18 +230,41 @@ export async function getLibraryCounts(userId: string): Promise<LibraryCounts> {
   };
 }
 
-/** Everything the taste engine needs, in one query. */
-export async function listForTasteProfile(userId: string) {
+/**
+ * Everything the taste engine needs, in one query.
+ *
+ * Includes the watchlist so the profile can report how much is queued, and unmatched entries so a
+ * library that has not been through TMDB matching still produces a profile. Selecting the source
+ * metadata alongside the joined title is what lets the adapter fall back per field.
+ */
+export async function listForTasteProfile(userId: string): Promise<LibraryTasteRow[]> {
   return prisma.userTitle.findMany({
-    where: { userId, status: { in: ["WATCHED", "WATCHING", "DROPPED"] } },
+    where: { userId },
     select: {
+      id: true,
+      status: true,
       rating: true,
       detailScores: true,
       isRewatch: true,
+      isWatchOfYear: true,
       favoriteRank: true,
-      status: true,
       personalGenres: true,
-      title: { select: { ...TITLE_SELECT, keywords: true, credits: true, language: true } },
+      sourceName: true,
+      sourceYear: true,
+      sourceMediaType: true,
+      sourceMetadata: true,
+      title: {
+        select: {
+          tmdbId: true,
+          mediaType: true,
+          name: true,
+          releaseDate: true,
+          genres: true,
+          keywords: true,
+          language: true,
+          credits: true,
+        },
+      },
     },
   });
 }

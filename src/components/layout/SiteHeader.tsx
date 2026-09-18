@@ -6,14 +6,15 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils/cn";
 
 /**
- * Routes that exist today. Recommendations and the taste profile arrive in later phases; listing
- * them before they work would be a dead link, so the nav grows with the app.
+ * Routes that exist today. Recommendations arrive in a later phase; listing a route before it
+ * works would be a dead link, so the nav grows with the app.
  */
 const NAV_ITEMS = [
   { href: "/", label: "Home" },
   { href: "/search", label: "Search" },
   { href: "/watched", label: "Watched" },
   { href: "/watchlist", label: "Watchlist" },
+  { href: "/taste", label: "Your Taste" },
 ] as const;
 
 export function SiteHeader() {

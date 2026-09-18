@@ -13,7 +13,9 @@
     "db:studio": "prisma studio",
     "postinstall": "prisma generate",
     "import:preview": "tsx scripts/preview-import.ts",
-    "verify:library": "node --conditions=react-server --import tsx scripts/verify-library.ts"
+    "verify:library": "node --conditions=react-server --import tsx scripts/verify-library.ts",
+    "import:run": "node --conditions=react-server --import tsx scripts/import-cinema-logs.ts",
+    "verify:taste": "node --conditions=react-server --import tsx scripts/verify-taste.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.0",

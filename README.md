@@ -9,15 +9,15 @@ behaviour, then traces each recommendation back to the specific titles that prod
 
 ## Status
 
-Built in phases. Currently at the end of **Phase 2 — watched list, watchlist and ratings**.
+Built in phases. Currently at the end of **Phase 3 — the taste profile engine and Your Taste page**.
 
 | Phase | Scope | State |
 | ----- | ----- | ----- |
 | 0 | Project setup, env validation, schema, TMDB client and cache, design tokens | Done |
 | 1 | Title search and detail views | Done |
 | 2 | Watched list, watchlist, ratings | Done |
-| 3 | Taste profile engine and the Your Taste page | Next |
-| 4 | Candidate retrieval, scoring, explanations | Planned |
+| 3 | Taste profile engine and the Your Taste page | Done |
+| 4 | Candidate retrieval, scoring, explanations | Next |
 | 5 | Dashboard, responsive pass, motion and polish | Planned |
 | 6 | Cinema Diary / Cinema Logs import UI and TMDB matching | Planned |
 
@@ -74,7 +74,7 @@ src/
   lib/
     tmdb/         TMDB client, mappers, image URLs, dev fixtures
     import/       export parsing, field mapping, normalisation, duplicate detection
-    taste/        rating normalisation, dimension registry, dimension affinity
+    taste/        rating normalisation, facets, dimension affinity, profile, summary
     db/           Prisma client, title cache, library queries
     auth/         current-user seam
     recommend/    profile building, candidate retrieval, scoring, explanations
@@ -107,6 +107,15 @@ did not produce.
 text preserved, are matched against TMDB, and only become `UserTitle` records once the match is
 unambiguous or confirmed. A recommendation is also kept apart from a watch: `Recommendation` records
 what the app suggested, so suggestion history can never be read back as viewing history.
+
+**A taste profile does not wait on TMDB matching.** `UserTitle.titleId` is nullable, and an
+unmatched entry carries what the source said about it in `sourceMetadata`. Requiring a match first
+would silently drop everything TMDB cannot resolve — anime logged without a media type, region-
+specific titles — and those are often the entries that characterise a taste most sharply.
+
+**Preference is measured as lift over the user's own baseline, then shrunk by sample size.** "What
+you watch most" and "what you like most" are different questions, and a director seen twice must not
+outrank one seen thirty times. `lib/taste/facets.ts` computes both and ranks on the shrunk figure.
 
 **Ratings are normalised against the user, not a fixed midpoint.** Someone whose ratings run 5.0-10.0
 is not calling a 5 average — it is their floor. `lib/taste/rating.ts` derives neutrality from their
@@ -159,3 +168,5 @@ that.
 | `npm run db:studio` | Prisma Studio |
 | `npm run import:preview -- <file.csv>` | Dry-run an export and print what would be imported. Reads only. |
 | `npm run verify:library` | Exercise the library data layer against the real database. |
+| `npm run verify:taste` | Check the taste engine, including that opposite histories give opposite results. |
+| `npm run import:run -- <file.csv>` | Import an export into the database. Entries stay unmatched until TMDB matching runs. |

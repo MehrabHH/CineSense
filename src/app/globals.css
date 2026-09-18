@@ -41,6 +41,19 @@
   --color-positive: #4ade80;
   --color-negative: #f87171;
 
+  /*
+   * Chart marks, kept separate from the UI accent.
+   *
+   * The UI gold (#e9b44c) sits too light against this dark surface to work as a data mark, so the
+   * chart pole is a darker step of the same hue. This pair was validated rather than eyeballed:
+   * warm/cool poles with a neutral gray midpoint, lightness inside the band, chroma above the
+   * floor, and colour-vision-deficiency separation of dE 31.7 against a dark surface.
+   */
+  --color-chart-positive: #b8821f;
+  --color-chart-negative: #7c6cf5;
+  --color-chart-neutral: #39404f;
+  --color-chart-track: #1f2331;
+
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 
   --radius-card: 0.75rem;
