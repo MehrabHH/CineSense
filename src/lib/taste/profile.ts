@@ -5,6 +5,7 @@ import {
   describeDistribution,
   NOMINAL_SCALE,
   type NormalizationConfig,
+  type RatingDistribution,
 } from "./rating";
 import { buildSummary } from "./summary";
 import type {
@@ -161,6 +162,39 @@ function buildConfidence(totals: TasteTotals, inputs: TasteInput[]): TasteConfid
   return { overall: Math.max(0, Math.min(1, overall)), caveats };
 }
 
+/**
+ * How much this user enjoyed a title, in roughly -1 to 1.
+ *
+ * Exported so the recommendation engine weights its reference titles with exactly the same maths the
+ * profile was built from. Two implementations would drift, and the page would then explain a
+ * recommendation using numbers the scorer never saw.
+ *
+ * Built from the normalised rating plus three signals a number cannot capture: choosing to rewatch,
+ * marking a favourite, and abandoning something partway.
+ */
+export function createEnjoymentScorer(
+  distribution: RatingDistribution,
+  config?: NormalizationConfig,
+): EnjoymentFn {
+  const normalizer = createRatingNormalizer(distribution, config);
+
+  return (input) => {
+    let value = normalizer.weigh(input.rating);
+    if (input.isRewatch) value = Math.min(1, value + REWATCH_BONUS);
+    if (input.favoriteRank) value = Math.min(1, value + 0.1 * input.favoriteRank);
+    if (input.isWatchOfYear) value = Math.min(1, value + 0.2);
+    // Abandoning something is evidence against it, whatever was written down.
+    if (input.status === "DROPPED") value = Math.max(-1, value - 0.5);
+    return value;
+  };
+}
+
+/**
+ * Added for a rewatch. Sizeable on purpose: choosing to watch something a second time costs hours,
+ * which makes it a far more expensive endorsement than moving a slider.
+ */
+export const REWATCH_BONUS = 0.25;
+
 export interface BuildTasteProfileOptions {
   normalization?: NormalizationConfig;
   /** Override the clock, so a stored profile can be reproduced exactly in a test. */
@@ -183,17 +217,8 @@ export function buildTasteProfile(
   const inputs = allInputs.filter((input) => VIEWED_STATUSES.has(input.status));
 
   const ratings = buildRatingProfile(inputs, options.normalization);
-  const normalizer = createRatingNormalizer(ratings.distribution, options.normalization);
 
-  const enjoyment: EnjoymentFn = (input) => {
-    let value = normalizer.weigh(input.rating);
-    if (input.isRewatch) value = Math.min(1, value + 0.25);
-    if (input.favoriteRank) value = Math.min(1, value + 0.1 * input.favoriteRank);
-    if (input.isWatchOfYear) value = Math.min(1, value + 0.2);
-    // Abandoning something is evidence against it, whatever was written down.
-    if (input.status === "DROPPED") value = Math.max(-1, value - 0.5);
-    return value;
-  };
+  const enjoyment = createEnjoymentScorer(ratings.distribution, options.normalization);
 
   const facets: FacetSet = {
     genres: buildFacet(inputs, (input) => input.genres, enjoyment, { minCount: 2 }),

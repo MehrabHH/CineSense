@@ -6,14 +6,15 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils/cn";
 
 /**
- * Routes that exist today. Recommendations arrive in a later phase; listing a route before it
- * works would be a dead link, so the nav grows with the app.
+ * The application routes, in the order they are used: find something, record it, see what it says
+ * about you, get suggestions back.
  */
 const NAV_ITEMS = [
   { href: "/", label: "Home" },
   { href: "/search", label: "Search" },
   { href: "/watched", label: "Watched" },
   { href: "/watchlist", label: "Watchlist" },
+  { href: "/recommendations", label: "For You" },
   { href: "/taste", label: "Your Taste" },
 ] as const;
 

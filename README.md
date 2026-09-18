@@ -9,7 +9,7 @@ behaviour, then traces each recommendation back to the specific titles that prod
 
 ## Status
 
-Built in phases. Currently at the end of **Phase 3 — the taste profile engine and Your Taste page**.
+Built in phases. Currently at the end of **Phase 4 — the recommendation engine**.
 
 | Phase | Scope | State |
 | ----- | ----- | ----- |
@@ -17,8 +17,8 @@ Built in phases. Currently at the end of **Phase 3 — the taste profile engine 
 | 1 | Title search and detail views | Done |
 | 2 | Watched list, watchlist, ratings | Done |
 | 3 | Taste profile engine and the Your Taste page | Done |
-| 4 | Candidate retrieval, scoring, explanations | Next |
-| 5 | Dashboard, responsive pass, motion and polish | Planned |
+| 4 | Recommendation engine: scoring, explanations, diversity | Done |
+| 5 | Dashboard, responsive pass, motion and polish | Next |
 | 6 | Cinema Diary / Cinema Logs import UI and TMDB matching | Planned |
 
 ## Stack
@@ -75,6 +75,7 @@ src/
     tmdb/         TMDB client, mappers, image URLs, dev fixtures
     import/       export parsing, field mapping, normalisation, duplicate detection
     taste/        rating normalisation, facets, dimension affinity, profile, summary
+    recommend/    candidate sources, signals, scoring, diversity, explanations
     db/           Prisma client, title cache, library queries
     auth/         current-user seam
     recommend/    profile building, candidate retrieval, scoring, explanations
@@ -130,6 +131,20 @@ overall rating.
 Version one uses an anonymous cookie; adding real authentication means changing that file, not every
 query. Reads never create a user, because a Server Component cannot set a cookie during render.
 
+**Recommendation signals are weighted, not equal, and read preference rather than frequency.**
+Thirteen signals each return a verdict and its evidence; every facet signal reads `weightedLift`, so
+543 dramas move nothing unless they are also rated above the user's own baseline. Weights live in one
+configurable record.
+
+**The ten dimensions reach recommendations through the reference set, not by invention.** An unwatched
+candidate has no per-aspect scores, so none are fabricated for it. Instead the dimensions weight
+*which* watched titles form the similarity centroid, so the titles embodying what the user rewards
+have more say in what "similar" means.
+
+**Explanations quote only contributing signals.** A clause exists only if its signal scored above a
+threshold and carries evidence. There is no generic fallback, because one unearned explanation
+discredits every other.
+
 **`server-only` guards the secrets.** `src/env.ts` and the TMDB client both import it, making it a
 build error to reach an API key from a Client Component.
 
@@ -169,4 +184,6 @@ that.
 | `npm run import:preview -- <file.csv>` | Dry-run an export and print what would be imported. Reads only. |
 | `npm run verify:library` | Exercise the library data layer against the real database. |
 | `npm run verify:taste` | Check the taste engine, including that opposite histories give opposite results. |
+| `npm run verify:recommend` | Check the recommendation engine against synthetic and real histories. |
+| `npm run seed:candidates` | Populate the shared title cache so there is something to recommend. |
 | `npm run import:run -- <file.csv>` | Import an export into the database. Entries stay unmatched until TMDB matching runs. |
