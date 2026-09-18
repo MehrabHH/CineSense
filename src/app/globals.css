@@ -1,0 +1,111 @@
+@import "tailwindcss";
+
+/*
+ * Design tokens.
+ *
+ * The app is dark-first and committed to it, so there is no light palette: a cinematic surface
+ * that flips to white would fight the poster artwork the UI is built around. Tokens are declared
+ * in Tailwind's `@theme` so they generate real utilities (`bg-surface`, `text-muted`, …) rather
+ * than living as loose CSS variables that Tailwind knows nothing about.
+ */
+@theme {
+  /* Surfaces, from furthest back to closest to the viewer. */
+  --color-canvas: #08090c;
+  --color-surface: #101218;
+  --color-surface-raised: #181b24;
+  --color-surface-hover: #1f2331;
+  --color-border: #262b38;
+  --color-border-strong: #39404f;
+
+  /* Type. */
+  --color-fg: #f3f5f9;
+  --color-fg-secondary: #a8b0c0;
+  --color-fg-muted: #6d7585;
+
+  /* Warm gold reads as "cinema" without borrowing any streaming service's red. */
+  --color-accent: #e9b44c;
+  --color-accent-strong: #f3c76b;
+  --color-accent-muted: #4a3a1a;
+
+  /* Cool counterweight, used for data visualisation and secondary emphasis. */
+  --color-cool: #7c6cf5;
+  --color-cool-muted: #2a2550;
+
+  --color-positive: #4ade80;
+  --color-negative: #f87171;
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+
+  --radius-card: 0.75rem;
+
+  /* Poster aspect ratios, so cards never need magic numbers. */
+  --aspect-poster: 2 / 3;
+  --aspect-backdrop: 16 / 9;
+
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Headings in a poster-heavy UI read better tight and slightly cool-white. */
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.02em;
+    text-wrap: balance;
+  }
+
+  ::selection {
+    background-color: var(--color-accent);
+    color: #1a1204;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+
+  /* Honour the OS setting rather than animating regardless. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@utility skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--color-surface) 25%,
+    var(--color-surface-hover) 50%,
+    var(--color-surface) 75%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-sweep 1.4s ease-in-out infinite;
+}
+
+@keyframes skeleton-sweep {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}

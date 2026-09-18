@@ -1,0 +1,148 @@
+// CineSense data model.
+//
+// Design notes:
+//  - `Title` is a local mirror of TMDB metadata. Every title the app has ever touched is
+//    cached here so the recommendation engine can score hundreds of candidates without
+//    issuing hundreds of TMDB requests on every page load.
+//  - `UserTitle` is a single table for every relationship a user has with a title. Watched,
+//    watchlist and dismissed are states of one row rather than three tables, because a title
+//    moves between them and duplicated rows across tables drift out of sync.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum MediaType {
+  MOVIE
+  TV
+}
+
+/// Which list a title currently sits in for a given user. Mutually exclusive by design.
+enum UserTitleStatus {
+  WATCHED
+  WATCHLIST
+  /// "Not interested" — suppresses the title from future recommendations.
+  DISMISSED
+}
+
+/// Explicit thumbs up/down on a recommendation, independent of a numeric rating.
+enum Feedback {
+  LIKED
+  DISLIKED
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String?  @unique
+  createdAt DateTime @default(now())
+
+  titles       UserTitle[]
+  tasteProfile TasteProfile?
+  recRuns      RecommendationRun[]
+
+  @@map("users")
+}
+
+/// Cached TMDB metadata. `fetchedAt` drives TTL refresh; `detailFetchedAt` records whether
+/// the expensive append_to_response payload (credits + keywords) has been loaded yet, since
+/// search results only carry the cheap summary fields.
+model Title {
+  id           String    @id @default(cuid())
+  tmdbId       Int
+  mediaType    MediaType
+  name         String
+  originalName String?
+  overview     String?
+  tagline      String?
+  posterPath   String?
+  backdropPath String?
+  releaseDate  DateTime?
+  runtime      Int?
+  language     String?
+  genres       String[]
+  keywords     String[]
+
+  /// { cast: CreditPerson[], directors: CreditPerson[], writers: CreditPerson[] }
+  credits Json?
+
+  voteAverage Float?
+  voteCount   Int?
+  popularity  Float?
+
+  seasonCount  Int?
+  episodeCount Int?
+
+  fetchedAt       DateTime  @default(now())
+  detailFetchedAt DateTime?
+
+  userTitles UserTitle[]
+
+  @@unique([tmdbId, mediaType])
+  @@index([popularity(sort: Desc)])
+  @@index([mediaType])
+  @@map("titles")
+}
+
+model UserTitle {
+  id      String @id @default(cuid())
+  userId  String
+  titleId String
+
+  status UserTitleStatus
+
+  /// 1-10 scale. Null means watched but unrated.
+  rating   Int?
+  feedback Feedback?
+
+  watchedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title Title @relation(fields: [titleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, titleId])
+  @@index([userId, status])
+  @@map("user_titles")
+}
+
+/// Derived taste profile. Recomputed only when `inputSignature` (a hash of the user's titles,
+/// ratings and feedback) changes, so page loads don't redo the work.
+///
+/// `ai*` columns are the seam for an optional LLM enrichment layer. Nothing writes them yet;
+/// the deterministic `profile` column is always the source of truth for scoring.
+model TasteProfile {
+  userId String @id
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  profile        Json
+  /// 0-1. How much the profile should be trusted given sample size and rating coverage.
+  confidence     Float    @default(0)
+  inputSignature String
+  computedAt     DateTime @default(now())
+
+  aiProfile    Json?
+  aiSignature  String?
+  aiComputedAt DateTime?
+
+  @@map("taste_profiles")
+}
+
+/// Memoised recommendation output, keyed by the profile signature that produced it.
+model RecommendationRun {
+  id        String   @id @default(cuid())
+  userId    String
+  signature String
+  items     Json
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, signature])
+  @@map("recommendation_runs")
+}
