@@ -6,7 +6,7 @@ import {
   type CanonicalField,
   type ResolvedColumns,
 } from "./fieldMap";
-import type { DedupeKey, NormalisedEntry, StatusOrigin } from "./types";
+import type { DedupeKey, NormalisedEntry, StatusOrigin, Transformation } from "./types";
 
 // ---------------------------------------------------------------------------
 // Scalar parsing
@@ -175,13 +175,20 @@ const STATUS_MAP: Record<string, UserTitleStatus> = {
   "to watch": "WATCHLIST",
 };
 
-/** The Cinema Logs marker for titles ranked above the rest of the watchlist. */
-const PRIORITY_MARKERS = new Set(["++", "+", "priority", "next"]);
+/**
+ * Markers meaning "watched, and watched again".
+ *
+ * In the Cinema Logs export "++" is a rewatch marker, not a ranking or a recommendation: the
+ * title has been seen at least twice. It therefore implies WATCHED even when no finish date was
+ * recorded, and a rewatch stays distinguishable from an ordinary watch because repeat viewing is
+ * one of the strongest possible signals of preference.
+ */
+const REWATCH_MARKERS = new Set(["++", "rewatch", "rewatched"]);
 
 export interface StatusClassification {
   status: UserTitleStatus;
   origin: StatusOrigin;
-  isPriority: boolean;
+  isRewatch: boolean;
 }
 
 /**
@@ -199,27 +206,25 @@ export function classifyStatus(options: {
   hasDetailScores: boolean;
 }): StatusClassification {
   const raw = options.rawStatus.trim().toLowerCase();
-  const isPriority = PRIORITY_MARKERS.has(raw);
+
+  if (REWATCH_MARKERS.has(raw)) {
+    return { status: "WATCHED", origin: "explicit", isRewatch: true };
+  }
 
   const mapped = STATUS_MAP[raw];
   if (mapped) {
-    return { status: mapped, origin: "explicit", isPriority: false };
-  }
-
-  if (isPriority) {
-    // A ranked-up entry is still something not yet watched.
-    return { status: "WATCHLIST", origin: "explicit", isPriority: true };
+    return { status: mapped, origin: "explicit", isRewatch: false };
   }
 
   if (options.watchedAt) {
-    return { status: "WATCHED", origin: "inferred-from-date", isPriority: false };
+    return { status: "WATCHED", origin: "inferred-from-date", isRewatch: false };
   }
 
   if (options.rating !== null || options.hasDetailScores) {
-    return { status: "WATCHED", origin: "inferred-from-rating", isPriority: false };
+    return { status: "WATCHED", origin: "inferred-from-rating", isRewatch: false };
   }
 
-  return { status: "WATCHLIST", origin: "default", isPriority: false };
+  return { status: "WATCHLIST", origin: "default", isRewatch: false };
 }
 
 // ---------------------------------------------------------------------------
@@ -242,6 +247,17 @@ export function normaliseRow(
   if (!title) return null;
 
   const warnings: string[] = [];
+  const transformations: Transformation[] = [];
+
+  /** Record a derived value only when the source was non-empty, so the log stays meaningful. */
+  const note = (
+    field: string,
+    from: string,
+    to: string | number | boolean | null,
+    rule: string,
+  ) => {
+    if (from.trim().length > 0) transformations.push({ field, from, to, rule });
+  };
 
   const detailScores: Record<string, number> = {};
   for (const dimension of DETAIL_SCORE_KEYS) {
@@ -259,19 +275,39 @@ export function normaliseRow(
   }
 
   const rating = parseScore(get("rating"));
+  note("rating", get("rating"), rating, "parseScore");
+
   const episodeCount = Number.parseInt(get("episodes"), 10) || null;
   const { mediaType, isNonScreen, isEpisodeLevel } = classifyType(get("type"), {
     title,
     episodeCount,
   });
+  note("mediaType", get("type"), mediaType, "classifyType");
+
   const bookGenre = get("bookGenre");
 
-  const { status, origin, isPriority } = classifyStatus({
+  const { status, origin, isRewatch } = classifyStatus({
     rawStatus: get("status"),
     watchedAt,
     rating,
     hasDetailScores,
   });
+  // Status is the most consequential derived field and the most often inferred, so the rule that
+  // produced it is always recorded, even when the source column was blank.
+  transformations.push({
+    field: "status",
+    from: get("status"),
+    to: status,
+    rule: `classifyStatus:${origin}`,
+  });
+  if (isRewatch) {
+    transformations.push({
+      field: "isRewatch",
+      from: get("status"),
+      to: true,
+      rule: "classifyStatus:rewatch-marker",
+    });
+  }
 
   if (!mediaType && !isNonScreen && !bookGenre) {
     warnings.push("Type does not say whether this is a film or a series; both will be searched.");
@@ -281,22 +317,30 @@ export function normaliseRow(
   }
 
   const link = get("link");
+  const favoriteRank = parseFavoriteRank(get("favorite"));
+  const year = parseYear(get("year"));
+  const imdbId = extractImdbId(link);
+
+  note("favoriteRank", get("favorite"), favoriteRank, "parseFavoriteRank");
+  note("year", get("year"), year, "parseYear");
+  note("watchedAt", rawFinished, watchedAt ? watchedAt.toISOString() : null, "parseNotionDate");
+  note("imdbId", link, imdbId, "extractImdbId");
 
   return {
     rowIndex,
     title,
     originalTitle: get("originalTitle") || null,
-    year: parseYear(get("year")),
+    year,
     mediaType,
     // A book genre is decisive even when `Type` says nothing.
     isNonScreen: isNonScreen || Boolean(bookGenre),
     isEpisodeLevel,
     status,
     statusOrigin: origin,
-    isPriority,
+    isRewatch,
     rating,
     detailScores: hasDetailScores ? detailScores : null,
-    favoriteRank: parseFavoriteRank(get("favorite")),
+    favoriteRank,
     isWatchOfYear: /^(yes|true|y)$/i.test(get("watchOfYear")),
     watchedAt,
     loggedAt: parseNotionDate(get("createdAt")),
@@ -308,10 +352,11 @@ export function normaliseRow(
     standoutCast: cleanPeople(get("standoutCast")),
     review: get("review") || null,
     notes: get("notes") || null,
-    imdbId: extractImdbId(link),
+    imdbId,
     link: link || null,
     episodeCount,
     warnings,
+    transformations,
   };
 }
 

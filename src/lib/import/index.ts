@@ -34,7 +34,7 @@ function buildStats(entries: NormalisedEntry[], dropped: number, duplicateRows: 
     paused: count((entry) => entry.status === "PAUSED"),
     dropped_: count((entry) => entry.status === "DROPPED"),
     watchlist: count((entry) => entry.status === "WATCHLIST"),
-    priority: count((entry) => entry.isPriority),
+    rewatched: count((entry) => entry.isRewatch),
     rated: count((entry) => entry.rating !== null),
     withDetailScores: count((entry) => entry.detailScores !== null),
     favorites: count((entry) => entry.favoriteRank !== null),
@@ -53,6 +53,16 @@ function buildStats(entries: NormalisedEntry[], dropped: number, duplicateRows: 
  * and means matching against TMDB stays a separate, explicitly triggered step — parsing a file
  * never mutates the user's history as a side effect.
  */
+/**
+ * Version of the normalisation rules.
+ *
+ * Stored on every import run. When a rule is corrected, this is what identifies which runs were
+ * produced by the old logic and should be re-derived from their preserved raw rows.
+ *
+ * Bump on any change that alters how a source value is interpreted.
+ */
+export const NORMALIZER_VERSION = "2026.09.18-1";
+
 export function parseCinemaDiaryCsv(text: string): ParsedImport {
   const { headers, rows } = parseCsv(text);
   const columns = resolveColumns(headers);

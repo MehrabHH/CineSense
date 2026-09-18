@@ -1,5 +1,22 @@
 import type { MediaType, UserTitleStatus } from "@/generated/prisma/enums";
 
+/**
+ * A single derived value, recorded with the original it came from.
+ *
+ * Kept so that a normalisation rule which turns out to be wrong can be identified and reversed
+ * against the preserved original, rather than leaving a silently mis-read value with no history.
+ */
+export interface Transformation {
+  /** The normalised field that was produced. */
+  field: string;
+  /** The source text it was derived from, verbatim. */
+  from: string;
+  /** The value produced. */
+  to: string | number | boolean | null;
+  /** The rule that produced it, named so it can be found in the code. */
+  rule: string;
+}
+
 /** Why a row was classified as it was, so the review UI can explain itself. */
 export type StatusOrigin = "explicit" | "inferred-from-date" | "inferred-from-rating" | "default";
 
@@ -30,7 +47,8 @@ export interface NormalisedEntry {
 
   status: UserTitleStatus;
   statusOrigin: StatusOrigin;
-  isPriority: boolean;
+  /** Seen more than once. The export's "++" marker; implies WATCHED. */
+  isRewatch: boolean;
 
   /** 1-10. Null when unrated. */
   rating: number | null;
@@ -60,6 +78,8 @@ export interface NormalisedEntry {
 
   /** Problems worth surfacing rather than failing on, e.g. an unparseable date. */
   warnings: string[];
+  /** Every derived value paired with the original it came from. */
+  transformations: Transformation[];
 }
 
 /** A stable key for spotting the same title twice, within a file or against existing data. */
@@ -97,7 +117,7 @@ export interface ImportStats {
   paused: number;
   dropped_: number;
   watchlist: number;
-  priority: number;
+  rewatched: number;
   rated: number;
   withDetailScores: number;
   favorites: number;

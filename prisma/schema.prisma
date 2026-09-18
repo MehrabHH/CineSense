@@ -141,9 +141,9 @@ model UserTitle {
   favoriteRank Int?
   /// The Cinema Logs "Watch of the Year" flag.
   isWatchOfYear Boolean @default(false)
-  isRewatch     Boolean @default(false)
-  /// Ranked above the rest of the watchlist — the Cinema Logs "++" marker.
-  isPriority Boolean @default(false)
+  /// Seen more than once. The Cinema Logs "++" marker, and one of the strongest preference
+  /// signals available: rewatching is a costlier endorsement than a rating.
+  isRewatch Boolean @default(false)
 
   /// The ten Cinema Logs rating dimensions (acting, dialogue, pacing, ending, …) as
   /// { dimension: score }. Far more expressive about *why* a title landed well than a single
@@ -258,6 +258,21 @@ enum ImportStatus {
   FAILED
 }
 
+/// How a match was arrived at. Recorded so that entries matched by a weaker method can be
+/// re-examined later without disturbing ones matched conclusively.
+enum MatchMethod {
+  /// An IMDb id from the source row. Conclusive.
+  IMDB_ID
+  /// Exact agreement on title, year and media type.
+  TITLE_YEAR_TYPE
+  /// Best candidate from searching both the movie and TV endpoints.
+  MULTI_SEARCH
+  /// An episode or arc resolved to its parent series.
+  PARENT_SERIES
+  /// Chosen by the user from the candidate list.
+  MANUAL
+}
+
 /// How confident the app is that an imported row corresponds to a particular TMDB title.
 enum MatchState {
   /// Not yet attempted.
@@ -269,6 +284,8 @@ enum MatchState {
   /// No plausible TMDB candidate at all.
   UNMATCHED
   CONFIRMED
+  /// An episode-level row attached to its parent series rather than matched on its own.
+  ATTACHED_TO_PARENT
   /// The user rejected every candidate.
   REJECTED
   /// Not a film or series (a book, a manga), so deliberately not matched.
@@ -295,6 +312,14 @@ model ImportRun {
   unmatched    Int @default(0)
   duplicates   Int @default(0)
   importedRows Int @default(0)
+
+  /// The resolved header -> field mapping actually used for this file, plus headers that were
+  /// ignored. Without it there is no way to tell, after the fact, how a column was interpreted.
+  columnMap Json?
+
+  /// Version of the normalisation rules that produced these entries. When the rules are corrected,
+  /// this identifies which runs are stale and need re-deriving from their preserved raw rows.
+  normalizerVersion String
 
   status ImportStatus @default(PARSING)
   error  String?
@@ -327,15 +352,27 @@ model ImportedEntry {
   rawType          String?
   rawStatus        String?
 
-  /// The complete original row, as exported.
+  /// The complete original row, exactly as exported. Never rewritten.
   raw Json
   /// The app's interpretation of that row, before TMDB matching.
   normalized Json
+  /// Every transformation applied, as { field, from, to, rule }. Makes it possible to see why a
+  /// normalised value differs from the original, and to reverse a rule that turns out to be wrong.
+  transformations Json?
+  /// Anything the parser wanted to flag without failing the row.
+  warnings String[]
 
-  matchState      MatchState @default(PENDING)
+  matchState      MatchState   @default(PENDING)
+  matchMethod     MatchMethod?
   matchConfidence Float?
-  /// TMDB candidates with their scores, for the review UI.
+  /// Every TMDB candidate considered, with its score, so a rejected match can be revisited and
+  /// the review UI can show what the alternatives were.
   candidates Json?
+
+  /// True when the row logs one episode or arc rather than a whole title.
+  isEpisodeLevel Boolean @default(false)
+  /// The episode or arc as written in the source, kept when the row is attached to a parent series.
+  episodeLabel String?
 
   titleId     String?
   userTitleId String? @unique

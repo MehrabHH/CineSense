@@ -9,8 +9,10 @@
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 
-import { parseCinemaDiaryCsv } from "../src/lib/import/index";
+import { NORMALIZER_VERSION, parseCinemaDiaryCsv } from "../src/lib/import/index";
 import type { NormalisedEntry } from "../src/lib/import/types";
+import { buildDimensionProfile, summariseDimensions } from "../src/lib/taste/dimensionAffinity";
+import { describeDistribution } from "../src/lib/taste/rating";
 
 const file = process.argv[2];
 
@@ -27,6 +29,7 @@ const rule = (label = "") =>
   console.log(label ? `\n── ${label} ${"─".repeat(Math.max(0, 62 - label.length))}` : "─".repeat(66));
 
 console.log(`\nImport preview: ${basename(file)}`);
+console.log("Normaliser version: " + NORMALIZER_VERSION);
 rule();
 
 rule("Column mapping");
@@ -55,7 +58,7 @@ line("currently watching", stats.watching);
 line("paused", stats.paused);
 line("dropped part-way", stats.dropped_);
 line("watchlist", stats.watchlist);
-line("  of which ranked up (++)", stats.priority);
+line("  of the watched, rewatched", stats.rewatched);
 
 rule("Signal available for taste analysis");
 line("with an overall rating", stats.rated);
@@ -110,6 +113,68 @@ for (const entry of warned) {
 }
 for (const [warning, count] of [...tally.entries()].sort((a, b) => b[1] - a[1])) {
   console.log(`    ${String(count).padStart(4)}  ${warning}`);
+}
+
+rule("Your rating distribution");
+const ratings = result.entries
+  .filter((entry) => !entry.isNonScreen && entry.rating !== null)
+  .map((entry) => entry.rating as number);
+const distribution = describeDistribution(ratings);
+console.log(
+  "  n=" + distribution.count +
+    "  min=" + distribution.min.toFixed(1) +
+    "  p25=" + distribution.p25.toFixed(1) +
+    "  median=" + distribution.median.toFixed(1) +
+    "  p75=" + distribution.p75.toFixed(1) +
+    "  max=" + distribution.max.toFixed(1) +
+    "  mean=" + distribution.mean.toFixed(2),
+);
+
+rule("What drives your enjoyment");
+const profile = buildDimensionProfile(
+  result.entries
+    .filter((entry) => !entry.isNonScreen)
+    .map((entry) => ({
+      rating: entry.rating,
+      detailScores: entry.detailScores,
+      isRewatch: entry.isRewatch,
+      favoriteRank: entry.favoriteRank,
+    })),
+);
+console.log("  normalisation: " + profile.normalizerDescription);
+console.log("  titles with per-aspect scores: " + profile.scoredTitles);
+console.log("  average across all dimensions: " + profile.overallMean.toFixed(2));
+console.log("");
+console.log(
+  "  " + "dimension".padEnd(26) + "mean".padStart(6) + "vs avg".padStart(9) +
+    "drives".padStart(9) + "lever".padStart(9) + "n".padStart(6),
+);
+for (const affinity of [...profile.affinities].sort((a, b) => b.leverage - a.leverage)) {
+  const relative = (affinity.relativeLevel >= 0 ? "+" : "") + affinity.relativeLevel.toFixed(2);
+  console.log(
+    "  " + affinity.label.padEnd(26) + affinity.mean.toFixed(2).padStart(6) +
+      relative.padStart(9) + affinity.correlation.toFixed(3).padStart(9) + affinity.leverage.toFixed(3).padStart(9) +
+      String(affinity.sampleSize).padStart(6),
+  );
+}
+console.log("");
+console.log("  Reads as:");
+for (const sentence of summariseDimensions(profile)) {
+  console.log("    " + sentence);
+}
+
+rule("Provenance sample (one rewatched row)");
+const sample =
+  result.entries.find((entry) => entry.isRewatch && entry.detailScores) ??
+  result.entries.find((entry) => entry.isRewatch);
+if (sample) {
+  console.log("  " + sample.title + "  ->  status=" + sample.status + " isRewatch=" + sample.isRewatch);
+  for (const t of sample.transformations) {
+    console.log(
+      "    " + t.field.padEnd(14) + JSON.stringify(t.from).slice(0, 26).padEnd(28) +
+        " -> " + JSON.stringify(t.to).padEnd(22) + " [" + t.rule + "]",
+    );
+  }
 }
 
 console.log("\nNothing was written. This was a read-only preview.\n");
