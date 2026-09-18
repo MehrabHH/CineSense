@@ -10,5 +10,9 @@ export default defineConfig({
   },
   datasource: {
     url: process.env["DATABASE_URL"],
+    // `migrate dev` diffs against a throwaway database. The local Prisma Postgres server exposes a
+    // dedicated one, and naming it explicitly avoids the CLI trying to create one on a managed host
+    // where it lacks permission to do so.
+    shadowDatabaseUrl: process.env["SHADOW_DATABASE_URL"],
   },
 });

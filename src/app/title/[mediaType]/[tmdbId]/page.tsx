@@ -1,9 +1,12 @@
 import Image from "next/image";
 import { notFound } from "next/navigation";
 
+import { LibraryActions } from "@/components/library/LibraryActions";
 import { PosterImage } from "@/components/title/PosterImage";
 import { Badge } from "@/components/ui/Badge";
 import { Rating } from "@/components/ui/Rating";
+import { getCurrentUserId } from "@/lib/auth/currentUser";
+import { getEntryForTitle } from "@/lib/db/library";
 import { getTitleDetail, TmdbError } from "@/lib/tmdb/client";
 import { backdropUrl, profileUrl } from "@/lib/tmdb/images";
 import type { CreditPerson, TitleDetail } from "@/lib/types/domain";
@@ -91,6 +94,10 @@ export default async function TitlePage({ params }: PageProps<"/title/[mediaType
   const title = await loadTitle(await params);
   if (!title) notFound();
 
+  // Null until this visitor has stored something; browsing never creates a user.
+  const userId = await getCurrentUserId();
+  const entry = userId ? await getEntryForTitle(userId, title.tmdbId, title.mediaType) : null;
+
   const backdrop = backdropUrl(title.backdropPath, "w1280");
   const runtime = formatRuntime(title.runtime, title.mediaType);
 
@@ -175,7 +182,13 @@ export default async function TitlePage({ params }: PageProps<"/title/[mediaType
                 </p>
               ) : null}
 
-              {/* Rating and list actions arrive in the next phase, once there is a database. */}
+              <LibraryActions
+                className="mt-7"
+                tmdbId={title.tmdbId}
+                mediaType={title.mediaType}
+                status={entry?.status ?? null}
+                rating={entry?.rating ?? null}
+              />
             </div>
           </div>
         </div>

@@ -9,14 +9,14 @@ behaviour, then traces each recommendation back to the specific titles that prod
 
 ## Status
 
-Built in phases. Currently at the end of **Phase 1 — search and title pages**.
+Built in phases. Currently at the end of **Phase 2 — watched list, watchlist and ratings**.
 
 | Phase | Scope | State |
 | ----- | ----- | ----- |
 | 0 | Project setup, env validation, schema, TMDB client and cache, design tokens | Done |
 | 1 | Title search and detail views | Done |
-| 2 | Watched list, watchlist, ratings | Next |
-| 3 | Taste profile engine and the Your Taste page | Planned |
+| 2 | Watched list, watchlist, ratings | Done |
+| 3 | Taste profile engine and the Your Taste page | Next |
 | 4 | Candidate retrieval, scoring, explanations | Planned |
 | 5 | Dashboard, responsive pass, motion and polish | Planned |
 | 6 | Cinema Diary / Cinema Logs import UI and TMDB matching | Planned |
@@ -54,10 +54,16 @@ value fails immediately with a readable message rather than surfacing as a confu
 
 ### Database
 
+For local development, Prisma can run Postgres for you — no Docker, no cloud account:
+
 ```bash
+npx prisma dev          # leave running; prints DATABASE_URL and SHADOW_DATABASE_URL
 npm run db:migrate      # create and apply a migration
 npm run db:studio       # browse the data
 ```
+
+Point `DATABASE_URL` at a Neon pooled connection string to move the same schema to the cloud; no
+code changes are needed.
 
 ## Architecture
 
@@ -68,7 +74,9 @@ src/
   lib/
     tmdb/         TMDB client, mappers, image URLs, dev fixtures
     import/       export parsing, field mapping, normalisation, duplicate detection
-    db/           Prisma client and queries
+    taste/        rating normalisation, dimension registry, dimension affinity
+    db/           Prisma client, title cache, library queries
+    auth/         current-user seam
     recommend/    profile building, candidate retrieval, scoring, explanations
     types/        shared domain types
     utils/
@@ -99,6 +107,19 @@ did not produce.
 text preserved, are matched against TMDB, and only become `UserTitle` records once the match is
 unambiguous or confirmed. A recommendation is also kept apart from a watch: `Recommendation` records
 what the app suggested, so suggestion history can never be read back as viewing history.
+
+**Ratings are normalised against the user, not a fixed midpoint.** Someone whose ratings run 5.0-10.0
+is not calling a 5 average — it is their floor. `lib/taste/rating.ts` derives neutrality from their
+own distribution, with the strategy pluggable.
+
+**The ten per-aspect dimensions are the core of the profile.** `lib/taste/dimensionAffinity.ts`
+measures *leverage* — how far a dimension sits above a title's own average, correlated against
+enjoyment — because raw correlation cannot discriminate when the dimensions are components of the
+overall rating.
+
+**One seam for identity.** `lib/auth/currentUser.ts` is the only place that answers "who is asking".
+Version one uses an anonymous cookie; adding real authentication means changing that file, not every
+query. Reads never create a user, because a Server Component cannot set a cookie during render.
 
 **`server-only` guards the secrets.** `src/env.ts` and the TMDB client both import it, making it a
 build error to reach an API key from a Client Component.
@@ -137,3 +158,4 @@ that.
 | `npm run db:migrate` | Apply a Prisma migration |
 | `npm run db:studio` | Prisma Studio |
 | `npm run import:preview -- <file.csv>` | Dry-run an export and print what would be imported. Reads only. |
+| `npm run verify:library` | Exercise the library data layer against the real database. |

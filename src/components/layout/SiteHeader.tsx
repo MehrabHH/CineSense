@@ -6,12 +6,14 @@ import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils/cn";
 
 /**
- * Routes that exist today. Watched, watchlist, recommendations and taste arrive in later phases;
- * listing them before they work would be a dead link, so the nav grows with the app.
+ * Routes that exist today. Recommendations and the taste profile arrive in later phases; listing
+ * them before they work would be a dead link, so the nav grows with the app.
  */
 const NAV_ITEMS = [
   { href: "/", label: "Home" },
   { href: "/search", label: "Search" },
+  { href: "/watched", label: "Watched" },
+  { href: "/watchlist", label: "Watchlist" },
 ] as const;
 
 export function SiteHeader() {
@@ -19,7 +21,7 @@ export function SiteHeader() {
 
   return (
     <header className="sticky top-0 z-40 border-b border-border/70 bg-canvas/80 backdrop-blur-xl">
-      <div className="mx-auto flex h-14 w-full max-w-7xl items-center gap-6 px-4 sm:px-6">
+      <div className="mx-auto flex h-14 w-full max-w-7xl items-center gap-3 px-4 sm:gap-6 sm:px-6">
         <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight">
           <span
             aria-hidden
@@ -28,7 +30,10 @@ export function SiteHeader() {
           CineSense
         </Link>
 
-        <nav aria-label="Main" className="flex items-center gap-1 text-sm">
+        <nav
+          aria-label="Main"
+          className="-mx-1 flex min-w-0 items-center gap-1 overflow-x-auto px-1 text-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        >
           {NAV_ITEMS.map((item) => {
             const isActive =
               item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
@@ -39,7 +44,7 @@ export function SiteHeader() {
                 href={item.href}
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
-                  "rounded-md px-3 py-1.5 transition-colors",
+                  "rounded-md px-2.5 py-1.5 whitespace-nowrap transition-colors sm:px-3",
                   isActive
                     ? "bg-surface-raised text-fg"
                     : "text-fg-secondary hover:bg-surface hover:text-fg",
