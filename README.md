@@ -40,6 +40,9 @@ npm run dev
 
 The home page reports which pieces of configuration are still missing, so start there.
 
+Coming back to this after a break? See [docs/RESUMING.md](docs/RESUMING.md) — the code and
+database persist, but the local Postgres and the dev server need starting.
+
 ### Environment
 
 | Variable | Purpose |
