@@ -26,8 +26,18 @@ import type {
  */
 export const TASTE_PROFILE_VERSION = "3.0.0";
 
-/** Statuses that represent something actually viewed, and so carry taste signal. */
-const VIEWED_STATUSES = new Set(["WATCHED", "WATCHING", "PAUSED", "DROPPED"]);
+/**
+ * Statuses that represent something actually viewed, and so carry taste signal.
+ *
+ * Exported because the recommendation engine has to apply exactly the same rule when choosing its
+ * similarity references; two definitions drifted apart once already.
+ */
+export const VIEWED_STATUSES: ReadonlySet<string> = new Set([
+  "WATCHED",
+  "WATCHING",
+  "PAUSED",
+  "DROPPED",
+]);
 
 /** Below this many viewed titles, a profile is presented as provisional. */
 const MIN_TITLES_FOR_CONFIDENCE = 25;

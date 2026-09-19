@@ -1,5 +1,5 @@
 import { knownScores, parseDetailScores } from "@/lib/taste/dimensions";
-import { createEnjoymentScorer } from "@/lib/taste/profile";
+import { createEnjoymentScorer, VIEWED_STATUSES } from "@/lib/taste/profile";
 import type { TasteInput, TasteProfile } from "@/lib/taste/types";
 
 import type { Candidate } from "./types";
@@ -173,6 +173,16 @@ export function buildReferenceSets(history: TasteInput[], profile: TasteProfile)
     const value = score(input);
     enjoyment.set(input.key, value);
 
+    /*
+     * Only titles actually watched may act as a reference.
+     *
+     * An unrated entry still scores mildly positive, which is right for something watched but not
+     * rated — and wrong for a watchlist entry, which records intent and nothing more. Without this
+     * the engine recommends titles because they resemble things the user has merely been meaning to
+     * see, and the explanation says "resembles X, which you rated highly" about a title they have
+     * never watched.
+     */
+    if (!VIEWED_STATUSES.has(input.status)) continue;
     if (value <= 0) continue;
 
     const weight = value * exemplarWeight(input, profile);

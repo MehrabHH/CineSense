@@ -1,6 +1,8 @@
 import type { TasteProfile } from "@/lib/taste/types";
 import { TASTE_DIMENSIONS } from "@/lib/taste/dimensions";
 
+import { languageName } from "@/lib/utils/language";
+
 import type { Candidate, SignalContribution, SignalKey } from "./types";
 
 /**
@@ -43,8 +45,11 @@ function clauseFor(contribution: SignalContribution): string | null {
     case "cast":
       return list ? `it features ${list}` : null;
 
-    case "language":
-      return list ? `it is in ${list}, where your ratings run high` : null;
+    case "language": {
+      // Facet keys are ISO codes, so rendering them raw produced "it is in it" for Italian.
+      const named = joinList(evidence.slice(0, 2).map(languageName));
+      return named ? `it is in ${named}, where your ratings run high` : null;
+    }
 
     case "country":
       return list ? `it comes from ${list}, which you rate well` : null;
@@ -114,10 +119,18 @@ export function buildExplanation(
     .sort((a, b) => b.points - a.points);
 
   const clauses: string[] = [];
+  const seen = new Set<string>();
 
   for (const item of positive) {
     const clause = clauseFor(item);
-    if (clause) clauses.push(clause);
+    if (!clause) continue;
+
+    // `personalGenres` and `genres` can both fire on the same label and phrase it identically, which
+    // read as a stutter: "it is Documentary ..., and it is Documentary ...".
+    if (seen.has(clause)) continue;
+    seen.add(clause);
+
+    clauses.push(clause);
     if (clauses.length === 3) break;
   }
 

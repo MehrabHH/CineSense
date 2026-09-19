@@ -9,6 +9,7 @@ import type {
 } from "@/lib/types/domain";
 
 import { TmdbError } from "./errors";
+import { tmdbLimiter, withRetry } from "./rateLimit";
 import { fixtureDetail, fixtureSearch, fixtureTrending } from "./fixtures";
 import {
   mapMovieDetail,
@@ -36,7 +37,15 @@ interface FetchOptions {
   revalidate?: number;
 }
 
-async function tmdbFetch<T>(path: string, options: FetchOptions = {}): Promise<T> {
+/**
+ * Every TMDB call goes through here, and therefore through the shared limiter and retry policy.
+ * Putting it at this level means a new endpoint cannot accidentally bypass them.
+ */
+export async function tmdbFetch<T>(path: string, options: FetchOptions = {}): Promise<T> {
+  return tmdbLimiter.run(() => withRetry(() => tmdbFetchOnce<T>(path, options)));
+}
+
+async function tmdbFetchOnce<T>(path: string, options: FetchOptions = {}): Promise<T> {
   const url = new URL(`${TMDB_BASE_URL}${path}`);
 
   for (const [key, value] of Object.entries(options.params ?? {})) {
@@ -180,4 +189,186 @@ export async function getTrendingTitles(): Promise<TitleSummary[]> {
   ]);
 
   return mapMultiResults(response.results, lookup);
+}
+
+// ---------------------------------------------------------------------------
+// Matching and retrieval
+// ---------------------------------------------------------------------------
+
+/**
+ * The fields candidate scoring needs.
+ *
+ * Deliberately not `TitleSummary`: matching has to compare against the *original* title and language,
+ * which the domain summary drops because the UI has no use for them. Matching a Korean film by its
+ * English title alone is exactly the mistake this avoids.
+ */
+export interface TmdbCandidate {
+  tmdbId: number;
+  mediaType: MediaType;
+  name: string;
+  originalName: string | null;
+  originalLanguage: string | null;
+  year: number | null;
+  popularity: number | null;
+  voteAverage: number | null;
+  voteCount: number | null;
+  countries: string[];
+}
+
+interface RawSearchItem {
+  id: number;
+  title?: string;
+  name?: string;
+  original_title?: string;
+  original_name?: string;
+  original_language?: string | null;
+  release_date?: string | null;
+  first_air_date?: string | null;
+  popularity?: number | null;
+  vote_average?: number | null;
+  vote_count?: number | null;
+  origin_country?: string[];
+}
+
+function yearOf(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const year = Number.parseInt(value.slice(0, 4), 10);
+  return Number.isFinite(year) ? year : null;
+}
+
+function toCandidate(item: RawSearchItem, mediaType: MediaType): TmdbCandidate {
+  return {
+    tmdbId: item.id,
+    mediaType,
+    name: (mediaType === "MOVIE" ? item.title : item.name) ?? "",
+    originalName: (mediaType === "MOVIE" ? item.original_title : item.original_name) ?? null,
+    originalLanguage: item.original_language ?? null,
+    year: yearOf(mediaType === "MOVIE" ? item.release_date : item.first_air_date),
+    popularity: item.popularity ?? null,
+    voteAverage: item.vote_average ?? null,
+    voteCount: item.vote_count ?? null,
+    countries: item.origin_country ?? [],
+  };
+}
+
+export interface SearchOptions {
+  year?: number | null;
+  /** ISO-639-1 hint. TMDB cannot filter by it, but it widens which titles are indexed. */
+  language?: string | null;
+}
+
+/** Search one media type. Returns raw candidates for scoring, never mapped domain objects. */
+export async function searchCandidates(
+  query: string,
+  mediaType: MediaType,
+  options: SearchOptions = {},
+): Promise<TmdbCandidate[]> {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+
+  const segment = mediaType === "MOVIE" ? "movie" : "tv";
+  const yearParam = mediaType === "MOVIE" ? "primary_release_year" : "first_air_date_year";
+
+  const response = await tmdbFetch<{ results: RawSearchItem[] }>(`/search/${segment}`, {
+    params: {
+      query: trimmed,
+      include_adult: false,
+      [yearParam]: options.year ?? undefined,
+    },
+    revalidate: 86_400,
+  });
+
+  return (response.results ?? []).map((item) => toCandidate(item, mediaType));
+}
+
+/**
+ * Resolve an IMDb id. The only lookup that is conclusive on its own, so it is always tried first
+ * when the source recorded a link.
+ */
+export async function findByImdbId(imdbId: string): Promise<TmdbCandidate | null> {
+  const response = await tmdbFetch<{
+    movie_results?: RawSearchItem[];
+    tv_results?: RawSearchItem[];
+  }>(`/find/${imdbId}`, {
+    params: { external_source: "imdb_id" },
+    revalidate: 604_800,
+  });
+
+  const movie = response.movie_results?.[0];
+  if (movie) return toCandidate(movie, "MOVIE");
+
+  const tv = response.tv_results?.[0];
+  if (tv) return toCandidate(tv, "TV");
+
+  return null;
+}
+
+/** Titles TMDB considers similar to one the user already rated highly. */
+export async function getSimilarCandidates(
+  tmdbId: number,
+  mediaType: MediaType,
+): Promise<TmdbCandidate[]> {
+  const segment = mediaType === "MOVIE" ? "movie" : "tv";
+
+  const [similar, recommended] = await Promise.all([
+    tmdbFetch<{ results: RawSearchItem[] }>(`/${segment}/${tmdbId}/similar`, {
+      revalidate: 604_800,
+    }).catch(() => ({ results: [] as RawSearchItem[] })),
+    tmdbFetch<{ results: RawSearchItem[] }>(`/${segment}/${tmdbId}/recommendations`, {
+      revalidate: 604_800,
+    }).catch(() => ({ results: [] as RawSearchItem[] })),
+  ]);
+
+  return [...(similar.results ?? []), ...(recommended.results ?? [])].map((item) =>
+    toCandidate(item, mediaType),
+  );
+}
+
+export interface DiscoverOptions {
+  mediaType: MediaType;
+  /** TMDB genre ids. */
+  genreIds?: number[];
+  language?: string | null;
+  minVoteCount?: number;
+  yearFrom?: number | null;
+  yearTo?: number | null;
+  page?: number;
+  sortBy?: string;
+}
+
+/** Profile-driven discovery, for pulling in candidates the user has never touched. */
+export async function discoverCandidates(options: DiscoverOptions): Promise<TmdbCandidate[]> {
+  const segment = options.mediaType === "MOVIE" ? "movie" : "tv";
+  const isMovie = options.mediaType === "MOVIE";
+
+  const response = await tmdbFetch<{ results: RawSearchItem[] }>(`/discover/${segment}`, {
+    params: {
+      include_adult: false,
+      sort_by: options.sortBy ?? "vote_average.desc",
+      "vote_count.gte": options.minVoteCount ?? 200,
+      with_genres: options.genreIds?.length ? options.genreIds.join(",") : undefined,
+      with_original_language: options.language ?? undefined,
+      [isMovie ? "primary_release_date.gte" : "first_air_date.gte"]: options.yearFrom
+        ? `${options.yearFrom}-01-01`
+        : undefined,
+      [isMovie ? "primary_release_date.lte" : "first_air_date.lte"]: options.yearTo
+        ? `${options.yearTo}-12-31`
+        : undefined,
+      page: options.page ?? 1,
+    },
+    revalidate: 86_400,
+  });
+
+  return (response.results ?? []).map((item) => toCandidate(item, options.mediaType));
+}
+
+/** Genre name -> TMDB id, the inverse of the lookup used for display. */
+export async function getGenreIdsByName(): Promise<Map<string, number>> {
+  const lookup = await getGenreLookup();
+  const inverse = new Map<string, number>();
+  for (const [id, name] of lookup) {
+    const key = name.toLowerCase();
+    if (!inverse.has(key)) inverse.set(key, id);
+  }
+  return inverse;
 }

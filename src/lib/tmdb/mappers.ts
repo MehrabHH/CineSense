@@ -151,6 +151,26 @@ export function mapMovieDetail(movie: TmdbMovie, lookup: GenreLookup): TitleDeta
 }
 
 export function mapTvDetail(show: TmdbTvShow, lookup: GenreLookup): TitleDetail {
+  const credits = mapCredits(show.credits);
+
+  /*
+   * A series has no "Director" in its crew — TMDB lists the people who made it under `created_by`,
+   * and per-episode directors only appear on episode records. Without this, every series in a
+   * library would report no crew at all, and the crew signal would quietly only ever see films.
+   */
+  const creators: CreditPerson[] = (show.created_by ?? []).map((person) => ({
+    id: person.id,
+    name: person.name,
+    role: "Creator",
+    profilePath: person.profile_path ?? null,
+  }));
+
+  const seen = new Set(creators.map((person) => person.id));
+  const directors = [
+    ...creators,
+    ...credits.directors.filter((person) => !seen.has(person.id)),
+  ];
+
   return {
     ...mapTvSummary(show, lookup),
     originalName: show.original_name ?? null,
@@ -160,7 +180,7 @@ export function mapTvDetail(show: TmdbTvShow, lookup: GenreLookup): TitleDetail 
     runtime: show.episode_run_time?.[0] ?? null,
     language: show.original_language ?? null,
     keywords: normaliseKeywords(show.keywords),
-    credits: mapCredits(show.credits),
+    credits: { ...credits, directors },
     seasonCount: show.number_of_seasons ?? null,
     episodeCount: show.number_of_episodes ?? null,
   };

@@ -230,14 +230,33 @@ async function main() {
   {
     const history = [
       ...repeat(15, () => watched({ rating: 9, genres: ["Watched Genre"] })),
+      ...filler(15, 6.2),
       ...repeat(40, () => watched({ status: "WATCHLIST", rating: null, genres: ["Queued Genre"] })),
     ];
     const profile = buildTasteProfile(history);
-    check("profiled count ignores the watchlist", profile.totals.profiled === 15, String(profile.totals.profiled));
+    check("profiled count ignores the watchlist", profile.totals.profiled === 30, String(profile.totals.profiled));
     check(
       "a watchlist-only genre never becomes a preference",
       !profile.facets.personalGenres.some((f) => f.label === "Queued Genre") &&
         !profile.facets.genres.some((f) => f.label === "Queued Genre"),
+    );
+
+    // The profile excluding the watchlist is not enough on its own: the recommender builds its own
+    // similarity reference set, and that has to apply the same rule. It did not, and 305 watchlisted
+    // titles were being cited as things the user "rated highly".
+    const refs = buildReferenceSets(history, profile);
+    const watchlistNames = new Set(
+      history.filter((h) => h.status === "WATCHLIST").map((h) => h.name),
+    );
+    check(
+      "no watchlist title is used as a similarity reference",
+      !refs.loved.contributors.some((c) => watchlistNames.has(c.name)),
+      refs.loved.contributors.filter((c) => watchlistNames.has(c.name)).slice(0, 3).map((c) => c.name).join(", "),
+    );
+    check(
+      "watched titles still are",
+      refs.loved.contributors.length > 0,
+      String(refs.loved.contributors.length),
     );
 
     const queued = candidate({ name: "Queued Title", genres: ["Watched Genre"] });

@@ -17,7 +17,9 @@
     "import:run": "node --conditions=react-server --import tsx scripts/import-cinema-logs.ts",
     "verify:taste": "node --conditions=react-server --import tsx scripts/verify-taste.ts",
     "seed:candidates": "node --conditions=react-server --import tsx scripts/seed-candidate-titles.ts",
-    "verify:recommend": "node --conditions=react-server --import tsx scripts/verify-recommend.ts"
+    "verify:recommend": "node --conditions=react-server --import tsx scripts/verify-recommend.ts",
+    "match": "node --conditions=react-server --import tsx scripts/match-titles.ts",
+    "discover": "node --conditions=react-server --import tsx scripts/discover-candidates.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.0",

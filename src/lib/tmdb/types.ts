@@ -70,6 +70,8 @@ export interface TmdbTvShow extends TmdbTitleBase {
   episode_run_time?: number[] | null;
   number_of_seasons?: number | null;
   number_of_episodes?: number | null;
+  /** TMDB credits series creators here rather than as a "Director" crew job. */
+  created_by?: TmdbCastMember[];
 }
 
 /** `/search/multi` also returns people, which this app ignores. */

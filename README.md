@@ -9,7 +9,7 @@ behaviour, then traces each recommendation back to the specific titles that prod
 
 ## Status
 
-Built in phases. Currently at the end of **Phase 5 — dashboard and polish**. The MVP is complete.
+Built in phases. Currently at the end of **Phase 6 — TMDB matching and live candidate retrieval**.
 
 | Phase | Scope | State |
 | ----- | ----- | ----- |
@@ -19,7 +19,8 @@ Built in phases. Currently at the end of **Phase 5 — dashboard and polish**. T
 | 3 | Taste profile engine and the Your Taste page | Done |
 | 4 | Recommendation engine: scoring, explanations, diversity | Done |
 | 5 | Dashboard, responsive pass, motion and polish | Done |
-| 6 | Cinema Diary / Cinema Logs import UI and TMDB matching | Planned |
+| 6 | TMDB matching, enrichment and live candidate retrieval | Done |
+| 7 | Import review UI for ambiguous matches | Next |
 
 ## Stack
 
@@ -134,6 +135,17 @@ overall rating.
 Version one uses an anonymous cookie; adding real authentication means changing that file, not every
 query. Reads never create a user, because a Server Component cannot set a cookie during render.
 
+**Matching never guesses.** A title alone is never conclusive, because a diary is full of remakes and
+namesakes. A match needs a second fact to agree — year, media type or original language — and where
+two candidates remain genuinely indistinguishable the row is kept for review with its candidates
+preserved rather than resolved by coin flip. `lib/match/score.ts` is pure, so a scoring change can be
+replayed over past decisions with `npm run match -- --recheck`.
+
+**Retrieval is a batch job, not a page render.** `npm run discover` widens the local `Title` cache
+from the profile — titles similar to top-rated watches, plus discovery in preferred genres and
+languages — in two stages, so full metadata is only fetched for candidates that survive a cheap
+pre-rank. Pages keep reading local rows and never wait on TMDB.
+
 **Recommendation signals are weighted, not equal, and read preference rather than frequency.**
 Thirteen signals each return a verdict and its evidence; every facet signal reads `weightedLift`, so
 543 dramas move nothing unless they are also rated above the user's own baseline. Weights live in one
@@ -195,3 +207,5 @@ that.
 | `npm run verify:recommend` | Check the recommendation engine against synthetic and real histories. |
 | `npm run seed:candidates` | Populate the shared title cache so there is something to recommend. |
 | `npm run import:run -- <file.csv>` | Import an export into the database. Entries stay unmatched until TMDB matching runs. |
+| `npm run match` | Match imported entries against TMDB. Resumable; add `--sample`, `--dry-run`, `--recheck`. |
+| `npm run discover` | Expand the candidate pool from the taste profile. |

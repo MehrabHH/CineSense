@@ -83,13 +83,16 @@ add `--replace` to re-import over a previous run of the same file.
 | 2 — watched list, watchlist, ratings | Done |
 | 3 — taste profile and Your Taste page | Done |
 | 4 — recommendation engine | Done |
-| 5 — dashboard, responsive pass, polish | Next |
+| 5 — dashboard, responsive pass, polish | Done |
+| 6 — TMDB matching and live retrieval | Done |
+| 7 — import review UI for ambiguous matches | Next |
 
-Two things are still outstanding, both waiting on credentials rather than on code:
+The TMDB token is configured and 721 of the imported titles are matched. Outstanding:
 
-- **TMDB access token.** The recommendation engine works, but its candidate pool is 20 seeded
-  fixture titles. Retrieval from TMDB is the missing piece, and `CandidateSource` in
-  `src/lib/recommend/sources.ts` is where it attaches. A token also lets the 1,000 imported titles be
-  matched, which fills in genres, cast and crew properly.
+- **242 entries need a human decision** — genuine ambiguities such as the two films named Ghajini, or
+  anime where a series and a film share a name. They are stored with their candidates; a review UI is
+  the next phase. Nothing is lost while they wait.
 - **Neon connection string**, only needed to deploy. Swap it into `DATABASE_URL`; the schema is
   unchanged, so nothing else moves.
+
+To widen the recommendation pool at any time: `npm run discover`.

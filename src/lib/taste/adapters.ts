@@ -4,6 +4,8 @@ import type { MediaType, UserTitleStatus } from "@/generated/prisma/enums";
 import type { NormalisedEntry } from "@/lib/import/types";
 import type { TitleCredits } from "@/lib/types/domain";
 
+import { toLanguageCode } from "@/lib/utils/language";
+
 import { parseDetailScores } from "./dimensions";
 import type { TasteInput } from "./types";
 
@@ -113,7 +115,10 @@ export function fromLibraryRow(row: LibraryTasteRow): TasteInput {
       ? credits.directors.map((person) => person.name)
       : source.crew,
     cast: credits?.cast.length ? credits.cast.map((person) => person.name) : source.cast,
-    languages: row.title?.language ? [row.title.language] : source.languages,
+    // TMDB gives a code, the diary gives a name; both become a code so they form one facet.
+    languages: (row.title?.language ? [row.title.language] : source.languages)
+      .map(toLanguageCode)
+      .filter((code): code is string => code !== null),
     countries: source.countries,
     keywords: row.title?.keywords?.length ? row.title.keywords : source.keywords,
   };
@@ -145,7 +150,9 @@ export function fromNormalisedEntry(entry: NormalisedEntry): TasteInput {
     personalGenres: entry.personalGenres,
     directors: entry.crew,
     cast: [...entry.cast, ...entry.standoutCast],
-    languages: entry.languages,
+    languages: entry.languages
+      .map(toLanguageCode)
+      .filter((code): code is string => code !== null),
     countries: entry.countries,
     keywords: [],
   };
