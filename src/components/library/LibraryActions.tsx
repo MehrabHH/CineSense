@@ -24,12 +24,14 @@ function Button({
   onClick,
   active = false,
   disabled = false,
+  compact = false,
   tone = "default",
 }: {
   children: React.ReactNode;
   onClick: () => void;
   active?: boolean;
   disabled?: boolean;
+  compact?: boolean;
   tone?: "default" | "primary" | "quiet";
 }) {
   return (
@@ -39,7 +41,8 @@ function Button({
       disabled={disabled}
       aria-pressed={active}
       className={cn(
-        "rounded-full px-4 py-2 text-sm font-medium transition-colors disabled:opacity-60",
+        "rounded-full font-medium transition-colors disabled:opacity-60",
+        compact ? "px-2.5 py-1 text-xs" : "px-4 py-2 text-sm",
         active
           ? "bg-accent text-canvas hover:bg-accent-strong"
           : tone === "primary"
@@ -66,12 +69,19 @@ export function LibraryActions({
   mediaType,
   status: initialStatus,
   rating,
+  compact = false,
   className,
 }: {
   tmdbId: number;
   mediaType: MediaType;
   status: Status;
   rating: number | null;
+  /**
+   * Tighter layout for a card in a grid. Drops the rating control and the status line, which need
+   * more horizontal room than a two-column phone layout has, and shortens the labels. The full
+   * controls stay one tap away on the title page.
+   */
+  compact?: boolean;
   className?: string;
 }) {
   const [status, setLocalStatus] = useState<Status>(initialStatus);
@@ -104,21 +114,27 @@ export function LibraryActions({
   const isWatched = status === "WATCHED" || status === "WATCHING" || status === "DROPPED";
 
   return (
-    <div className={cn("space-y-4", className)}>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button active={status === "WATCHED"} disabled={isPending} onClick={() => move("WATCHED")}>
-          {status === "WATCHED" ? "Watched" : "Mark watched"}
+    <div className={cn(compact ? "space-y-2" : "space-y-4", className)}>
+      <div className={cn("flex flex-wrap items-center", compact ? "gap-1.5" : "gap-2")}>
+        <Button
+          active={status === "WATCHED"}
+          disabled={isPending}
+          compact={compact}
+          onClick={() => move("WATCHED")}
+        >
+          {status === "WATCHED" ? "Watched" : compact ? "Watched" : "Mark watched"}
         </Button>
 
         <Button
           active={status === "WATCHLIST"}
           disabled={isPending}
+          compact={compact}
           onClick={() => move("WATCHLIST")}
         >
-          {status === "WATCHLIST" ? "On watchlist" : "Add to watchlist"}
+          {status === "WATCHLIST" ? "Saved" : compact ? "Save" : "Add to watchlist"}
         </Button>
 
-        {isInLibrary ? (
+        {isInLibrary && !compact ? (
           <Button
             tone="quiet"
             disabled={isPending}
@@ -129,14 +145,14 @@ export function LibraryActions({
         ) : null}
       </div>
 
-      {isWatched ? (
+      {isWatched && !compact ? (
         <div>
           <p className="mb-2 text-sm text-fg-secondary">Your rating</p>
           <RatingInput tmdbId={tmdbId} mediaType={mediaType} value={rating} />
         </div>
       ) : null}
 
-      {status && status !== "WATCHED" && status !== "WATCHLIST" ? (
+      {!compact && status && status !== "WATCHED" && status !== "WATCHLIST" ? (
         <p className="text-sm text-fg-muted">Currently marked as {STATUS_LABEL[status]}.</p>
       ) : null}
 

@@ -7,8 +7,7 @@ import { listForTasteProfile } from "@/lib/db/library";
 import { prisma } from "@/lib/db/prisma";
 import { recommend } from "@/lib/recommend/index";
 import { candidateFromTitle } from "@/lib/recommend/sources";
-import { fromLibraryRows } from "@/lib/taste/adapters";
-import { buildTasteProfile } from "@/lib/taste/profile";
+import { emptyProfile, getTasteProfile } from "@/lib/taste/cache";
 
 export const metadata = {
   title: "Recommendations",
@@ -24,10 +23,8 @@ export const dynamic = "force-dynamic";
  */
 export default async function RecommendationsPage() {
   const userId = await getCurrentUserId();
+  const { profile, history } = userId ? await getTasteProfile(userId) : await emptyProfile();
   const rows = userId ? await listForTasteProfile(userId) : [];
-
-  const history = fromLibraryRows(rows);
-  const profile = buildTasteProfile(history);
 
   const titles = await prisma.title.findMany({
     select: {

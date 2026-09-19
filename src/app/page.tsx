@@ -1,142 +1,297 @@
 import Link from "next/link";
+import { Suspense } from "react";
 
+import { Shelf, ShelfEmpty, ShelfItem } from "@/components/dashboard/Shelf";
+import { ShelfCard } from "@/components/dashboard/ShelfCard";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { env } from "@/env";
-import { checkDatabase } from "@/lib/db/health";
-import { FIXTURE_TITLES } from "@/lib/tmdb/fixtures";
-import { cn } from "@/lib/utils/cn";
+import { getCurrentUserId } from "@/lib/auth/currentUser";
+import { listByStatus } from "@/lib/db/library";
+import { prisma } from "@/lib/db/prisma";
+import { recommend } from "@/lib/recommend/index";
+import { candidateFromTitle } from "@/lib/recommend/sources";
+import { emptyProfile, getTasteProfile } from "@/lib/taste/cache";
 
-/**
- * Home screen. For now it is a setup report plus an entry point into search; the personalised
- * dashboard replaces it once there is watch history to show.
- *
- * Forced dynamic because it touches the database: a prerender at build time would try to
- * connect with whatever DATABASE_URL happened to exist on the build machine.
- */
+export const metadata = {
+  title: "CineSense",
+  description: "Recommendations built from your own viewing history, with the reasoning shown.",
+};
+
 export const dynamic = "force-dynamic";
 
-type CheckState = "ok" | "pending" | "warn";
+/**
+ * The dashboard.
+ *
+ * Each shelf is its own async component inside a Suspense boundary, so the page shell and the
+ * greeting appear immediately and the slower sections stream in behind their own skeletons. Without
+ * that, the whole page would wait on the recommendation pass — the most expensive query here — before
+ * showing anything at all.
+ */
 
-function StatusDot({ state }: { state: CheckState }) {
+function ShelfSkeleton({ title }: { title: string }) {
   return (
-    <span
-      aria-hidden
-      className={cn(
-        "mt-2 size-2 shrink-0 rounded-full",
-        state === "ok" && "bg-positive shadow-[0_0_12px] shadow-positive/50",
-        state === "warn" && "bg-negative shadow-[0_0_12px] shadow-negative/50",
-        state === "pending" && "bg-fg-muted",
-      )}
-    />
-  );
-}
-
-function Check({
-  state,
-  label,
-  detail,
-  action,
-}: {
-  state: CheckState;
-  label: string;
-  detail: string;
-  action?: string;
-}) {
-  const stateLabel = state === "ok" ? "ready" : state === "warn" ? "needs attention" : "not set up";
-
-  return (
-    <li className="flex gap-4 border-b border-border px-5 py-4 last:border-b-0">
-      <StatusDot state={state} />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-          <h3 className="font-medium text-fg">{label}</h3>
-          <span className="text-xs uppercase tracking-wider text-fg-muted">{stateLabel}</span>
-        </div>
-        <p className="mt-1 text-sm text-fg-secondary">{detail}</p>
-        {action ? (
-          <p className="mt-2 font-mono text-xs text-accent/90 break-all">{action}</p>
-        ) : null}
+    <section>
+      <div className="mb-4 px-4 sm:px-6">
+        <h2 className="text-lg font-semibold tracking-tight sm:text-xl">{title}</h2>
       </div>
-    </li>
+      <div className="flex gap-4 overflow-hidden px-4 pb-2 sm:gap-5 sm:px-6">
+        {Array.from({ length: 6 }, (_, index) => (
+          <div key={index} className="w-[9.5rem] shrink-0 sm:w-44 lg:w-48">
+            <Skeleton className="aspect-poster w-full rounded-card" />
+            <Skeleton className="mt-2.5 h-3.5 w-4/5" />
+            <Skeleton className="mt-1.5 h-3 w-2/5" />
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }
 
-export default async function SetupPage() {
-  const database = await checkDatabase();
+async function RecommendationShelf() {
+  const userId = await getCurrentUserId();
+  if (!userId) return null;
 
-  const databaseCheck =
-    database.state === "connected" && database.migrated
-      ? {
-          state: "ok" as const,
-          detail: "Connected, and the schema has been migrated.",
-        }
-      : database.state === "connected"
-        ? {
-            state: "warn" as const,
-            detail: "Connected, but the tables do not exist yet.",
-            action: "npx prisma migrate dev --name init",
-          }
-        : database.state === "unconfigured"
-          ? {
-              state: "pending" as const,
-              detail:
-                "DATABASE_URL is still the placeholder. Create a free Neon project and paste its pooled connection string into .env.",
-              action: "https://neon.tech",
-            }
-          : {
-              state: "warn" as const,
-              detail: `Could not connect: ${database.message}`,
-            };
+  const { profile, history } = await getTasteProfile(userId);
+  if (profile.totals.profiled === 0) return null;
 
-  const tmdbCheck = env.USE_TMDB_FIXTURES
-    ? {
-        state: "pending" as const,
-        detail: `Serving ${FIXTURE_TITLES.length} bundled development titles. Add a TMDB read access token for the real catalogue.`,
-        action: 'TMDB_ACCESS_TOKEN="…"  and  USE_TMDB_FIXTURES="false"',
-      }
-    : {
-        state: "ok" as const,
-        detail: "Live TMDB access token configured.",
-      };
+  const [titles, library] = await Promise.all([
+    prisma.title.findMany({
+      select: {
+        tmdbId: true, mediaType: true, name: true, overview: true, posterPath: true,
+        backdropPath: true, releaseDate: true, genres: true, keywords: true, language: true,
+        credits: true, voteAverage: true, voteCount: true, popularity: true,
+      },
+      orderBy: { popularity: "desc" },
+      take: 300,
+    }),
+    prisma.userTitle.findMany({
+      where: { userId },
+      select: {
+        status: true,
+        sourceName: true,
+        sourceMediaType: true,
+        title: { select: { tmdbId: true, mediaType: true, name: true } },
+      },
+    }),
+  ]);
+
+  const result = recommend({
+    profile,
+    history,
+    candidates: titles.map((row) => candidateFromTitle(row)),
+    library: library.map((row) => ({
+      status: row.status,
+      tmdbId: row.title?.tmdbId ?? null,
+      mediaType: row.title?.mediaType ?? row.sourceMediaType,
+      name: row.title?.name ?? row.sourceName ?? "",
+    })),
+    limit: 10,
+  });
+
+  const primary = result.categories.find((category) => category.items.length > 0);
+  if (!primary) return null;
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-2xl flex-col justify-center px-6 py-16">
-      <header>
-        <h1 className="text-4xl font-semibold sm:text-5xl">
-          Work out what you actually like.
-        </h1>
-        <p className="mt-4 max-w-prose text-fg-secondary">
-          Add the films and series you have watched. CineSense builds a taste profile from them
-          and recommends titles that match it — explaining every suggestion it makes.
+    <Shelf
+      title={primary.title}
+      subtitle={primary.description}
+      href="/recommendations"
+      linkLabel="All recommendations"
+    >
+      {primary.items.map((item) => (
+        <ShelfItem key={item.candidate.key}>
+          <ShelfCard
+            name={item.candidate.name}
+            year={item.candidate.year}
+            mediaType={item.candidate.mediaType}
+            posterPath={item.candidate.posterPath}
+            tmdbId={item.candidate.tmdbId}
+            badge={`${item.match}%`}
+            caption={item.explanation}
+          />
+        </ShelfItem>
+      ))}
+    </Shelf>
+  );
+}
+
+async function RecentlyWatchedShelf() {
+  const userId = await getCurrentUserId();
+  const entries = userId
+    ? await listByStatus(userId, ["WATCHED", "WATCHING", "PAUSED"])
+    : [];
+
+  return (
+    <Shelf
+      title="Recently watched"
+      subtitle="The last thing you logged, and what came before it."
+      href="/watched"
+    >
+      {entries.length === 0 ? (
+        <ShelfEmpty>
+          Nothing logged yet.{" "}
+          <Link href="/search" className="text-accent underline-offset-4 hover:underline">
+            Search for something you have watched
+          </Link>{" "}
+          to start building your taste profile.
+        </ShelfEmpty>
+      ) : (
+        entries.slice(0, 12).map((entry) => (
+          <ShelfItem key={entry.id}>
+            <ShelfCard
+              name={entry.title.name}
+              year={entry.title.year}
+              mediaType={entry.title.mediaType}
+              posterPath={entry.title.posterPath}
+              tmdbId={entry.isMatched ? entry.title.tmdbId : null}
+              badge={entry.rating !== null ? entry.rating.toFixed(1) : undefined}
+              caption={entry.isRewatch ? "Rewatched" : undefined}
+            />
+          </ShelfItem>
+        ))
+      )}
+    </Shelf>
+  );
+}
+
+async function WatchlistShelf() {
+  const userId = await getCurrentUserId();
+  const entries = userId ? await listByStatus(userId, "WATCHLIST") : [];
+
+  if (entries.length === 0) return null;
+
+  return (
+    <Shelf
+      title="On your watchlist"
+      subtitle={`${entries.length.toLocaleString()} saved for later.`}
+      href="/watchlist"
+    >
+      {entries.slice(0, 12).map((entry) => (
+        <ShelfItem key={entry.id}>
+          <ShelfCard
+            name={entry.title.name}
+            year={entry.title.year}
+            mediaType={entry.title.mediaType}
+            posterPath={entry.title.posterPath}
+            tmdbId={entry.isMatched ? entry.title.tmdbId : null}
+          />
+        </ShelfItem>
+      ))}
+    </Shelf>
+  );
+}
+
+async function TasteSummary() {
+  const userId = await getCurrentUserId();
+  const { profile } = userId ? await getTasteProfile(userId) : await emptyProfile();
+
+  if (profile.totals.profiled === 0) return null;
+
+  return (
+    <section className="px-4 sm:px-6">
+      <div className="rounded-card border border-border bg-surface px-5 py-5 sm:px-6">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h2 className="text-lg font-semibold tracking-tight">Your taste, in short</h2>
+          <Link
+            href="/taste"
+            className="text-sm text-fg-muted underline-offset-4 transition-colors hover:text-accent hover:underline"
+          >
+            Full breakdown
+          </Link>
+        </div>
+
+        <ul className="mt-4 space-y-2.5">
+          {profile.summary.slice(0, 3).map((sentence) => (
+            <li key={sentence} className="flex gap-3 text-sm leading-relaxed text-fg-secondary">
+              <span aria-hidden className="mt-1.5 size-1.5 shrink-0 rounded-full bg-accent" />
+              {sentence}
+            </li>
+          ))}
+        </ul>
+
+        <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[
+            ["Viewed", profile.totals.profiled.toLocaleString()],
+            ["Rated", profile.totals.rated.toLocaleString()],
+            ["Rewatched", profile.totals.rewatched.toLocaleString()],
+            ["Confidence", `${Math.round(profile.confidence.overall * 100)}%`],
+          ].map(([label, value]) => (
+            <div key={label} className="rounded-md bg-surface-raised px-3 py-2.5">
+              <dt className="text-xs tracking-wide text-fg-muted uppercase">{label}</dt>
+              <dd className="mt-0.5 text-lg font-semibold tabular-nums">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+    </section>
+  );
+}
+
+/** Only rendered when something genuinely needs configuring, so it is not permanent furniture. */
+function SetupNotice() {
+  if (!env.USE_TMDB_FIXTURES) return null;
+
+  return (
+    <section className="px-4 sm:px-6">
+      <div className="rounded-card border border-border bg-surface/60 px-5 py-4 text-sm">
+        <p className="text-fg-secondary">
+          <span className="font-medium text-fg">Running on development fixtures.</span> Add a TMDB
+          read access token to <code className="font-mono text-xs text-accent">.env</code> and set{" "}
+          <code className="font-mono text-xs text-accent">USE_TMDB_FIXTURES=&quot;false&quot;</code>{" "}
+          to search the real catalogue.
         </p>
-        <Link
-          href="/search"
-          className="mt-7 inline-flex rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-canvas transition-colors hover:bg-accent-strong"
-        >
-          Start with a search
-        </Link>
+      </div>
+    </section>
+  );
+}
+
+export default async function DashboardPage() {
+  const userId = await getCurrentUserId();
+  const hasLibrary = userId
+    ? (await prisma.userTitle.count({ where: { userId } })) > 0
+    : false;
+
+  return (
+    <div className="mx-auto w-full max-w-7xl py-8 sm:py-12">
+      <header className="px-4 sm:px-6">
+        <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">
+          {hasLibrary ? "Welcome back." : "Work out what you actually like."}
+        </h1>
+        <p className="mt-3 max-w-prose text-fg-secondary">
+          {hasLibrary
+            ? "Picking up where you left off, with suggestions drawn from what you have already watched."
+            : "Add the films and series you have watched. CineSense builds a taste profile from them and recommends titles that match it — explaining every suggestion it makes."}
+        </p>
+
+        {!hasLibrary ? (
+          <Link
+            href="/search"
+            className="mt-7 inline-flex rounded-full bg-accent px-5 py-2.5 text-sm font-medium text-canvas transition-colors hover:bg-accent-strong"
+          >
+            Start with a search
+          </Link>
+        ) : null}
       </header>
 
-      <section
-        aria-label="Setup status"
-        className="mt-10 overflow-hidden rounded-card border border-border bg-surface"
-      >
-        <ul>
-          <Check state="ok" label="Search and title pages" detail="Browse TMDB, open any title and see its cast, genres and keywords." />
-          <Check state="ok" label="Environment validation" detail="All required variables parsed and type-checked at boot." />
-          <Check
-            state={databaseCheck.state}
-            label="Database"
-            detail={databaseCheck.detail}
-            action={"action" in databaseCheck ? databaseCheck.action : undefined}
-          />
-          <Check state={tmdbCheck.state} label="TMDB" detail={tmdbCheck.detail} action={tmdbCheck.action} />
-        </ul>
-      </section>
+      <div className="mt-10 space-y-12">
+        <Suspense fallback={<ShelfSkeleton title="For you" />}>
+          <RecommendationShelf />
+        </Suspense>
 
-      <footer className="mt-8 text-sm text-fg-muted">
-        Search and title pages work now. The watched list, taste profile and recommendations come
-        next, and need the database configured.
-      </footer>
-    </main>
+        <Suspense fallback={null}>
+          <TasteSummary />
+        </Suspense>
+
+        <Suspense fallback={<ShelfSkeleton title="Recently watched" />}>
+          <RecentlyWatchedShelf />
+        </Suspense>
+
+        <Suspense fallback={null}>
+          <WatchlistShelf />
+        </Suspense>
+
+        <SetupNotice />
+      </div>
+    </div>
   );
 }

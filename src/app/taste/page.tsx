@@ -9,9 +9,8 @@ import { SectionCard } from "@/components/taste/SectionCard";
 import { StatTile } from "@/components/taste/StatTile";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { getCurrentUserId } from "@/lib/auth/currentUser";
-import { listForTasteProfile } from "@/lib/db/library";
-import { fromLibraryRows } from "@/lib/taste/adapters";
-import { buildTasteProfile, byFrequency } from "@/lib/taste/profile";
+import { emptyProfile, getTasteProfile } from "@/lib/taste/cache";
+import { byFrequency } from "@/lib/taste/profile";
 
 export const metadata = {
   title: "Your Taste",
@@ -25,8 +24,7 @@ const TOP_N = 8;
 
 export default async function TastePage() {
   const userId = await getCurrentUserId();
-  const rows = userId ? await listForTasteProfile(userId) : [];
-  const profile = buildTasteProfile(fromLibraryRows(rows));
+  const { profile, history } = userId ? await getTasteProfile(userId) : await emptyProfile();
 
   if (profile.totals.profiled === 0) {
     return (
@@ -244,7 +242,7 @@ export default async function TastePage() {
       <footer className="pb-4 text-xs text-fg-muted">
         Profile version {profile.version}, computed{" "}
         {new Date(profile.computedAt).toISOString().replace("T", " ").slice(0, 16)} UTC from{" "}
-        {rows.length.toLocaleString()} library {rows.length === 1 ? "row" : "rows"}.
+        {history.length.toLocaleString()} library {history.length === 1 ? "row" : "rows"}.
       </footer>
     </div>
   );

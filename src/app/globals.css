@@ -110,6 +110,38 @@
   }
 }
 
+/*
+ * Entrance for streamed sections.
+ *
+ * A shelf that resolves after the shell should arrive rather than snap into place. Kept to a short
+ * fade and a few pixels of travel: anything longer reads as sluggishness rather than polish, and the
+ * global reduced-motion rule removes it entirely for anyone who asks.
+ */
+@utility rise-in {
+  animation: rise-in 0.42s var(--ease-out-soft) both;
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Shelves scroll sideways; a visible scrollbar under every row would dominate the page. */
+@utility scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
 @utility skeleton {
   background: linear-gradient(
     90deg,

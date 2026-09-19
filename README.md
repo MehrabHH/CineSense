@@ -9,7 +9,7 @@ behaviour, then traces each recommendation back to the specific titles that prod
 
 ## Status
 
-Built in phases. Currently at the end of **Phase 4 — the recommendation engine**.
+Built in phases. Currently at the end of **Phase 5 — dashboard and polish**. The MVP is complete.
 
 | Phase | Scope | State |
 | ----- | ----- | ----- |
@@ -18,7 +18,7 @@ Built in phases. Currently at the end of **Phase 4 — the recommendation engine
 | 2 | Watched list, watchlist, ratings | Done |
 | 3 | Taste profile engine and the Your Taste page | Done |
 | 4 | Recommendation engine: scoring, explanations, diversity | Done |
-| 5 | Dashboard, responsive pass, motion and polish | Next |
+| 5 | Dashboard, responsive pass, motion and polish | Done |
 | 6 | Cinema Diary / Cinema Logs import UI and TMDB matching | Planned |
 
 ## Stack
@@ -38,7 +38,7 @@ cp .env.example .env    # then fill in the values below
 npm run dev
 ```
 
-The home page reports which pieces of configuration are still missing, so start there.
+The home page is the dashboard; it shows a setup notice while anything is still unconfigured.
 
 Coming back to this after a break? See [docs/RESUMING.md](docs/RESUMING.md) — the code and
 database persist, but the local Postgres and the dev server need starting.
@@ -147,6 +147,11 @@ have more say in what "similar" means.
 **Explanations quote only contributing signals.** A clause exists only if its signal scored above a
 threshold and carries evidence. There is no generic fallback, because one unearned explanation
 discredits every other.
+
+**The taste profile is computed once per change, not once per view.** `lib/taste/cache.ts` keys the
+stored `TasteProfile` row on a signature of the inputs it actually reads, so an unchanged library is
+never recomputed, and `React.cache` deduplicates within a single render. This took `/taste` from
+1.04s to 0.46s and `/recommendations` from 0.81s to 0.22s.
 
 **`server-only` guards the secrets.** `src/env.ts` and the TMDB client both import it, making it a
 build error to reach an API key from a Client Component.

@@ -73,6 +73,7 @@ export function RecommendationCard({ item }: { item: ScoredCandidate }) {
       {linkable && candidate.mediaType ? (
         <LibraryActions
           className="mt-3"
+          compact
           tmdbId={candidate.tmdbId!}
           mediaType={candidate.mediaType}
           status={candidate.onWatchlist ? "WATCHLIST" : null}
